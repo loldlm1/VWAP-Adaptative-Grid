@@ -1,0 +1,23 @@
+# Local MT5 build outputs and tester data
+*.ex5
+*.log
+*.cache
+*.hcc
+*.hc
+*.tks
+*.fxt
+*.hst
+*.set
+*.env
+.env
+.env.*
+# Local editor and agent state
+.vscode/
+.idea/
+.codex/
+graphify-out/
+.scratch/
+__pycache__/
+# Generated research output (retain only intentionally reviewed artifacts)
+artifacts/
+reports/

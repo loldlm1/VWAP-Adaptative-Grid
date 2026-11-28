@@ -1,0 +1,36 @@
+# Validation and research plan
+
+Status: planned checks only. No source code, compilation, native runtime proof, backtest or walk-forward has been executed.
+
+## Public behavior seams
+
+- Market data/indicator: known weighted VWAP and deviation vectors once existing source semantics are verified; no future data, reset boundaries, valid tick/real-volume handling.
+- Pivot ladder: independent OHLC expected vectors for all three variants, tick normalization, duplicates, invalid ranges, available reference limits, frozen levels across H1 rollover.
+- Signal/regime: mirrored buy/sell, same-slot prior-session percentile without look-ahead, KER sign/zero denominator, AND gate, missing history, two closed-bar reactivation, no forced filter on compression/RVOL alone.
+- Basket math: independently calculated BE/lotage vectors, nonuniform spacing, offsets 1/2/3, broker volume rounding, net costs, invalid targets and margin/loss rejection. Verify actual projected P/L instead of self-testing implementation formulas.
+- Lifecycle: touch once, skipped levels, retouch after Freeze, no backlog bursts, immutable invalidation, maximum level not exceeded, fixed TP to trailing transition, no stop rollback, no additions after arm, loss exit during Freeze, gaps/partial fills/rejections/restart, ownership isolation.
+- Rendering: same trade decisions and event trace with visuals on/off under identical data; visual chart checks for all lines/panel states. No renderer in optimizer hot path.
+
+Use Matt TDD only for meaningful behavioral code, one public seam per slice; verify intended RED then GREEN using real project runner. Choose the MQL5/MT5 test approach after runtime discovery, no invented commands. Inspect docs and simple config directly. Qualify native tools and actual installation before dependent implementation. Record compiler results and focused native proof with exact build/preset/data identities. Keep operational checks proportional; never claim native acceptance based on static review.
+
+## Initial research
+
+Keep the one unified market regime design fixed, not a filter ablation grid. Initial candidate optimization dimensions:
+
+| Parameter | Values |
+| --- | --- |
+| Pivot_Type | Classic, Fibonacci, Camarilla |
+| Entry_Mode | VWAP, Bands, Either |
+| Standard_Deviation | 1, 2, 3 |
+| Grid_Max_Levels | 3, 4, 5, 6 |
+| Recovery_Offset_Levels | 1, 2, 3 |
+
+Nominal 324 combinations before pruning. Either is logically identical to VWAP under the current union definition, so drop redundant mode unless a distinct contract is approved. Standard_Deviation is inactive for VWAP-only entry but may affect regime calculations depending on the final bandwidth normalization; prune only proven equivalences. Invalid ladder/offset combinations must not be forced to trade. Hold other inputs fixed, record actual unique passes.
+
+Use chronological in-sample selection and untouched forward windows; proposed first research scope is one instrument (US30 candidate), real-tick mode where available, same broker provenance and trading costs. Select windows, objective, minimum basket counts and risk thresholds before optimization. Avoid look-ahead and forward-window retuning. Include representative low/high volatility, sessions, trend shocks and gaps; stress execution costs and margin. Retain failed runs and actual data quality. Use reproducible preset and build identities and a terminal report, without publishing private inputs/logs.
+
+Evaluate by complete baskets, not individual deals: net return, maximum equity drawdown, tail losses, margin stress/stop-out, risk of ruin assumptions, peak lots, maximum adverse excursion, realized exit vs peak recovery, frequency and outcome by depth, Freeze count/duration/skipped entries and opportunity cost, net expectancy and out-of-sample stability. No profitability claims or real-trading acceptance without evidence.
+
+## Release gates
+
+Concept review -> approved spec -> approved tickets -> implementation and focused checks -> independent Standards/Spec review -> visual tester and authorized demo QA -> explicit merge authorization. A merge is not permission for live trading. Live use requires separate risk review and authorization. Use existing tracker/PR for evidence and cleanup per active global AGENTS.
