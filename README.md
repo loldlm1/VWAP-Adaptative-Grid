@@ -11,7 +11,7 @@ A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pul
 - [Validation plan](docs/validation.md): acceptance seams and research protocol.
 - [GLOSSARY.md](GLOSSARY.md): shared domain language.
 
-The native Matt plugin is managed by the developer's active Codex home, not vendored here. GitHub Issues is the canonical tracker for approved specs and tickets. This initial concept is not a published implementation spec.
+Development is conducted in ChatGPT chat with GitHub, following the pinned Matt workflow instructions. The native plugin and private global setup are not vendored here. See [engineering reference](docs/engineering-reference.md) for the Chu-derived design conventions. GitHub Issues is the canonical tracker for approved specs and tickets. This initial concept is not a published implementation spec.
 
 ## Scope and risk
 

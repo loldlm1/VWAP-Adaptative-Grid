@@ -8,11 +8,11 @@ Trade intraday pullbacks in the macro VWAP direction. Take modest profits when e
 
 ## 2. Market structure and signals
 
-- Macro timeframe D1: buy only when observed price is above macro VWAP; sell only below. Equality is neutral. Use no future daily close.
+- Macro VWAP: shared M1 source observations with D1 reset by default; buy only when observed price is above macro VWAP; sell only below. Equality is neutral. Use no future daily close.
 - Pivot timeframe H1: compute ladder from the preceding completed H1 candle. Freeze all relevant prices when the first entry is accepted; no rolling re-anchor until basket completion. Order and deduplicate prices at instrument tick size; reserve adverse invalidation and favorable exit/recovery references.
-- Micro timeframe M3: reuse the existing optimized two-timeframe VWAP and weighted standard-deviation bands. Its source, anchoring/reset semantics, applied price and volume selection must be located and inspected before porting; do not silently substitute a different VWAP.
-- Initial buy: touch an eligible pivot below micro VWAP (VWAP mode) or below lower band (Bands mode); sell is symmetric above micro VWAP or upper band. Either mode is the union; for the same timestamp Bands is a subset of VWAP, so avoid duplicate optimization unless a distinct meaning is approved. Use executable quote sides, and specify touch/equality and closed-bar vs tick timing in to-spec.
-- After initiation, subsequent additions use the frozen adverse ladder, macro eligibility, regime and execution checks. Do not require a fresh initial micro signal at every addition unless explicitly approved. One basket per symbol/magic is the proposed initial scope; no simultaneous opposing baskets.
+- Micro VWAP: shared M1 source observations with H1 reset by default; sample M3 for regime statistics. Preserve the existing VWAP_MTF_Optimized.mq5 weighted Welford, HLC3, explicit volume unit and broker-calendar anchor semantics; the source has been located in the owner's library, but no code has been imported or compiled. Decide precise live-tail/closed observation timing and anchor parameter linkage before implementation.
+- Initial buy: touch an eligible pivot below micro VWAP (VWAP mode) or below lower band (BANDS mode); sell is symmetric above micro VWAP or upper band. BANDS is the default. Remove Either because it is equivalent to VWAP under the union definition. Use virtual entry levels and market orders on eligible executable quote touches; no broker-held pending additions. Specify exact crossing/equality and live/closed observation timing in to-spec.
+- After initiation, subsequent additions use the frozen adverse ladder, macro eligibility, regime and execution checks. Do not require a fresh initial micro signal at every addition unless explicitly approved. One active basket per account/symbol/magic, with no simultaneous opposing baskets. Loss of macro eligibility suspends additions without closing the basket; original protection and recovery exits continue. Resume only when macro eligibility and other gates are restored.
 
 ### Pivot formulas
 
@@ -36,7 +36,7 @@ Freeze new entries/additions only when adverse KER >= 0.60 AND current positive 
 
 ## 4. Freeze and reactivation
 
-Freeze suspends additions, cancels EA-owned pending additions where applicable, but maintains invalidation and existing protection. Resume after two completed micro bars without the adverse condition, provided macro and original basket limits remain valid and no trailing phase has begun. If levels were missed, allow an eligible untouched-by-execution level on a fresh executable price touch after reactivation, including a recovery-direction retouch. Recompute from actual fills; never open missed levels in a batch or retroactively pretend they filled. Do not reopen an already executed structural level. Keep separate deepest structural index and filled count; the exact exit mode after skips and tie-breaking of multi-level ticks must be specified. No expansion beyond original adverse boundary.
+Freeze suspends virtual entries/additions but maintains invalidation and existing protection. No broker-held pending additions are used. Resume after two completed micro bars without the adverse condition, provided macro and original basket limits remain valid and no trailing phase has begun. If levels were missed, allow an eligible untouched-by-execution level on a fresh executable price touch after reactivation, including a recovery-direction retouch. Recompute from actual fills; never open missed levels in a batch or retroactively pretend they filled. Do not reopen an already executed structural level. Keep separate deepest structural index and filled count; the exact exit mode after skips and tie-breaking of multi-level ticks must be specified. No expansion beyond original adverse boundary.
 
 ## 5. Adaptive averaging
 
@@ -59,9 +59,9 @@ Preflight worst planned basket and invalidation loss/margin before entry and aga
 | --- | --- | --- |
 | Macro_Timeframe | D1 | Macro direction |
 | Pivot_Timeframe | H1 | Frozen ladder source |
-| Micro_Timeframe | M3 | Micro VWAP and regime bars |
+| Micro_Timeframe | M3 | Regime evaluation bars; micro VWAP reset defaults to H1 and source defaults to M1 |
 | Pivot_Type | Camarilla | Classic / Fibonacci / Camarilla |
-| Entry_Mode | Either | VWAP / Bands / Either |
+| Entry_Mode | BANDS | VWAP / BANDS |
 | Standard_Deviation | 2.0 | Micro band multiplier |
 | Initial_Lot | 0.0 | Broker minimum |
 | Grid_Max_Levels | 6 | Structural entry ceiling |
@@ -82,4 +82,4 @@ Demo, live and visual Strategy Tester: macro/micro VWAP, bands, current/frozen p
 
 ## 9. Out of scope and open decisions
 
-No runtime AI, news/calendar filter, multi-symbol portfolio, arbitrary martingale multipliers, unbounded averaging, paid services or live execution in this bootstrap. Resolve existing VWAP source contract, signal sampling/quote semantics, exact regime expansion and insufficient history handling, pivot edge cases, pressure counting after skips, TP selection, trailing at ladder edge, account mode (hedging/netting), and cost/execution/restart contracts through Matt discussion/spec before coding. Do not treat these unresolved decisions as permission to invent behavior.
+No runtime AI, news/calendar filter, multi-symbol portfolio engine, arbitrary martingale multipliers, unbounded averaging, paid services or real trading during development. The delivered EA must support Demo/Real and hedging Strategy Tester without artificial restrictions; non-hedging is unsupported. Independent symbol instances are supported. Resolve signal sampling/quote semantics, anchor parameter linkage, exact regime expansion and insufficient history handling, pivot edge cases, pressure counting and skipped-level eligibility, TP selection, trailing at ladder edge, and cost/execution/restart contracts through Matt discussion/spec before coding. Do not treat these unresolved decisions as permission to invent behavior.

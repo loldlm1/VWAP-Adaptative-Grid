@@ -20,12 +20,12 @@ Keep the one unified market regime design fixed, not a filter ablation grid. Ini
 | Parameter | Values |
 | --- | --- |
 | Pivot_Type | Classic, Fibonacci, Camarilla |
-| Entry_Mode | VWAP, Bands, Either |
+| Entry_Mode | VWAP, BANDS |
 | Standard_Deviation | 1, 2, 3 |
 | Grid_Max_Levels | 3, 4, 5, 6 |
 | Recovery_Offset_Levels | 1, 2, 3 |
 
-Nominal 324 combinations before pruning. Either is logically identical to VWAP under the current union definition, so drop redundant mode unless a distinct contract is approved. Standard_Deviation is inactive for VWAP-only entry but may affect regime calculations depending on the final bandwidth normalization; prune only proven equivalences. Invalid ladder/offset combinations must not be forced to trade. Hold other inputs fixed, record actual unique passes.
+Nominal 216 combinations before pruning. Either was removed by the approved entry-mode decision because it is logically identical to VWAP under the original union definition. Standard_Deviation is inactive for VWAP-only entry but may affect regime calculations depending on the final bandwidth normalization; prune only proven equivalences. Invalid ladder/offset combinations must not be forced to trade. Hold other inputs fixed, record actual unique passes.
 
 Use chronological in-sample selection and untouched forward windows; proposed first research scope is one instrument (US30 candidate), real-tick mode where available, same broker provenance and trading costs. Select windows, objective, minimum basket counts and risk thresholds before optimization. Avoid look-ahead and forward-window retuning. Include representative low/high volatility, sessions, trend shocks and gaps; stress execution costs and margin. Retain failed runs and actual data quality. Use reproducible preset and build identities and a terminal report, without publishing private inputs/logs.
 
@@ -33,4 +33,4 @@ Evaluate by complete baskets, not individual deals: net return, maximum equity d
 
 ## Release gates
 
-Concept review -> approved spec -> approved tickets -> implementation and focused checks -> independent Standards/Spec review -> visual tester and authorized demo QA -> explicit merge authorization. A merge is not permission for live trading. Live use requires separate risk review and authorization. Use existing tracker/PR for evidence and cleanup per active global AGENTS.
+Concept review -> approved spec -> approved tickets -> implementation and focused checks -> independent Standards/Spec review -> visual tester and authorized demo QA -> explicit merge authorization. A merge is not permission for agent-driven live trading. The delivered EA must support real hedging without artificial restrictions; development verification is Demo/Tester only. Test eligibility and rendering parity across supported modes, and reject non-hedging. Use existing tracker/PR for evidence and cleanup per active global AGENTS.

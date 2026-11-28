@@ -1,7 +1,7 @@
 # Glossary
 
-- **Macro VWAP:** Volume-weighted reference for directional eligibility, D1 by default. Above favors buys; below favors sells.
-- **Micro VWAP:** M3 reference with weighted standard-deviation bands used for entry eligibility; exact existing indicator semantics must be verified before implementation.
+- **Macro VWAP:** Volume-weighted directional reference, calculated from M1 observations and reset at D1 by default. Above favors buys; below favors sells.
+- **Micro VWAP:** Intrahour volume-weighted reference with weighted standard-deviation bands, calculated from M1 observations, reset at H1 by default, and sampled at M3 for market regime statistics.
 - **Pivot ladder:** Ordered, distinct, tradable prices computed from the previous completed pivot-timeframe candle; Camarilla, Fibonacci or Classic.
 - **Frozen ladder:** Immutable snapshot of the ladder at basket initiation, including reserved invalidation price.
 - **Basket (Grid):** One directional collection of EA-owned positions with a shared lifecycle, exposure limit, invalidation and exit policy.
@@ -16,3 +16,6 @@
 - **BandWidth (BW):** Relative width of micro VWAP standard-deviation bands.
 - **RVOL:** Relative activity vs historical comparable time-of-day bars; optional diagnostic, not a mandatory entry gate.
 - **Walk-forward:** Chronological in-sample selection and subsequent out-of-sample evaluation without look-ahead.
+
+- **Virtual entry:** A frozen pivot price monitored by the EA for a market-order trigger rather than a broker-held pending order.
+- **Macro eligibility:** Permission to initiate or add to a basket in its macro VWAP direction; loss of eligibility alone is not an exit.
