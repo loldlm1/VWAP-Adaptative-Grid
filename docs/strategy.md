@@ -36,7 +36,7 @@ Freeze new entries/additions only when adverse KER >= 0.60 AND current positive 
 
 ## 4. Freeze and reactivation
 
-Freeze suspends virtual entries/additions but maintains invalidation and existing protection. No broker-held pending additions are used. Resume after two completed micro bars without the adverse condition, provided macro and original basket limits remain valid and no trailing phase has begun. If levels were missed, allow an eligible untouched-by-execution level on a fresh executable price touch after reactivation, including a recovery-direction retouch. Recompute from actual fills; never open missed levels in a batch or retroactively pretend they filled. Do not reopen an already executed structural level. Keep separate deepest structural index and filled count; the exact exit mode after skips and tie-breaking of multi-level ticks must be specified. No expansion beyond original adverse boundary.
+Freeze suspends virtual entries/additions but maintains invalidation and existing protection. No broker-held pending additions are used. Resume after two completed micro bars without the adverse condition, provided macro and original basket limits remain valid and no trailing phase has begun. After reactivation, an unfilled level is eligible on a fresh executable quote touch or crossing in either direction, provided its structural index is deeper than the deepest executed level and all other gates pass. For example, if L1 and L2 filled and L3–L5 were missed, a recovery crossing of L5 may execute L5; an adverse crossing of L6 may instead execute L6 directly. No entry is triggered merely by lifting Freeze. After a deeper level fills, permanently retire all shallower unfilled levels for that basket. Never reopen an executed level, backfill a backlog, or use hypothetical fills in sizing. Track maximum structural depth reached, deepest executed level, executed level count, and actual exposure separately. Structural depth controls extension and invalidation; the number of executed levels selects fixed TP versus trailing; actual fills and exposure drive BE, volume and risk. Multi-level tick selection and partial-fill accounting remain to be specified. No expansion beyond original adverse boundary.
 
 ## 5. Adaptive averaging
 
@@ -48,9 +48,9 @@ Preflight worst planned basket and invalidation loss/margin before entry and aga
 
 ## 6. Pressure-adaptive exits
 
-- Low exposure (up to Fixed_TP_Max_Level executed positions in the initial concept): fixed TP at next favorable valid pivot with positive projected net P/L; recalculate after accepted additions. No nonprofitable TP.
+- Low exposure (up to Fixed_TP_Max_Level executed structural entry levels): fixed TP at next favorable valid pivot with positive projected net P/L; recalculate after accepted additions. No nonprofitable TP.
 - Above threshold: remove fixed TP; use basket trailing. Once the price reaches a favorable pivot, the trailing candidate is Trailing_Offset_Levels ladder steps behind the most favorable reached pivot. Arm only when the candidate is at or beyond net BE and can be placed/executed under broker rules. Reaching BE alone is not an automatic close. Never loosen an armed stop. Cancel all remaining additions permanently when trailing arms.
-- At planned maximum depth: no more additions; wait for exit or invalidation. Invalidation_Offset_Levels specifies reserved adverse steps beyond final planned entry. At the boundary exit all basket-owned exposure; never open an additional position there. Protection, monetary cap (if enabled) and invalidation take priority over signals, including during Freeze or gaps.
+- Once the deepest planned entry level has executed, no more additions; wait for exit or invalidation. Merely reaching that level during Freeze does not retire it; it may execute on a fresh eligible crossing before invalidation. Invalidation_Offset_Levels specifies reserved adverse steps beyond final planned entry. At the boundary exit all basket-owned exposure; never open an additional position there. Protection, monetary cap (if enabled) and invalidation take priority over signals, including during Freeze or gaps.
 - No claim of guaranteed BE or guaranteed stop execution price. Define basket close retries, partial-fill reconciliation, restart recovery, broker-side fallback and trailing beyond last favorable pivot in to-spec.
 
 ## 7. Inputs
@@ -65,7 +65,7 @@ Preflight worst planned basket and invalidation loss/margin before entry and aga
 | Standard_Deviation | 2.0 | Micro band multiplier |
 | Initial_Lot | 0.0 | Broker minimum |
 | Grid_Max_Levels | 6 | Structural entry ceiling |
-| Fixed_TP_Max_Level | 2 | Fixed TP depth threshold; 0 = always trailing |
+| Fixed_TP_Max_Level | 2 | Executed level count threshold; 0 = always trailing |
 | Recovery_Offset_Levels | 2 | Favorable BE target steps |
 | Trailing_Offset_Levels | 1 | Favorable trailing distance |
 | Invalidation_Offset_Levels | 1 | Reserved adverse steps |
@@ -82,4 +82,4 @@ Demo, live and visual Strategy Tester: macro/micro VWAP, bands, current/frozen p
 
 ## 9. Out of scope and open decisions
 
-No runtime AI, news/calendar filter, multi-symbol portfolio engine, arbitrary martingale multipliers, unbounded averaging, paid services or real trading during development. The delivered EA must support Demo/Real and hedging Strategy Tester without artificial restrictions; non-hedging is unsupported. Independent symbol instances are supported. Resolve signal sampling/quote semantics, anchor parameter linkage, exact regime expansion and insufficient history handling, pivot edge cases, pressure counting and skipped-level eligibility, TP selection, trailing at ladder edge, and cost/execution/restart contracts through Matt discussion/spec before coding. Do not treat these unresolved decisions as permission to invent behavior.
+No runtime AI, news/calendar filter, multi-symbol portfolio engine, arbitrary martingale multipliers, unbounded averaging, paid services or real trading during development. The delivered EA must support Demo/Real and hedging Strategy Tester without artificial restrictions; non-hedging is unsupported. Independent symbol instances are supported. Resolve signal sampling/quote semantics, anchor parameter linkage, exact regime expansion and insufficient history handling, pivot edge cases, multi-level tick selection and partial-fill accounting, TP selection, trailing at ladder edge, and cost/execution/restart contracts through Matt discussion/spec before coding. Do not treat these unresolved decisions as permission to invent behavior.

@@ -6,7 +6,11 @@
 - **Frozen ladder:** Immutable snapshot of the ladder at basket initiation, including reserved invalidation price.
 - **Basket (Grid):** One directional collection of EA-owned positions with a shared lifecycle, exposure limit, invalidation and exit policy.
 - **Grid level:** Structural ladder index measured from initial entry in the adverse direction; distinct from executed position count when levels are skipped.
-- **Depth / pressure:** Maximum adverse structural level reached, not a probability of reversal or monetary risk. Track deepest reached level and executed count separately.
+- **Structural depth (pressure):** Deepest adverse grid level reached during a basket, not a probability of reversal or monetary risk.
+- **Deepest executed level:** Highest structural index with an actual fill in the basket.
+- **Executed level count:** Number of distinct structural entry levels with fills; not structural depth or number of deals.
+- **Missed level:** A level crossed while additions were ineligible that remains available for a fresh eligible crossing until a deeper level fills.
+- **Retired level:** An unfilled level shallower than the deepest executed level; no longer eligible for entry in that basket.
 - **Net break-even (BE):** Executable exit price where projected aggregate P/L after estimated costs is zero.
 - **Recovery offset:** Number of favorable ladder steps from a prospective entry to the BE target; higher offsets generally require less incremental volume but more recovery.
 - **Grid Freeze:** Reversible entry/addition pause triggered by adverse persistent movement plus unusually rapid band expansion. Existing protection remains active.
