@@ -3,6 +3,7 @@
 #include "Research.mqh"
 #include "ExitPolicy.mqh"
 #include "Execution.mqh"
+#include "Planning.mqh"
 
 struct VGBasketView
   {
@@ -43,6 +44,9 @@ private:
    double m_research_quote;
    long m_research_id;
    long m_shadow_seen;
+   double m_actual_risk,m_remaining_risk;
+   long m_risk_ms,m_remaining_ms;
+   bool m_remaining_stale,m_risk_overrun;
 
    ulong Hash(const string value)
      {
@@ -78,6 +82,8 @@ private:
       m_add_baseline=false;
       m_was_frozen=false;
       m_research_exit=""; m_research_previous=false; m_research_id=0; m_shadow_seen=0;
+      m_actual_risk=EMPTY_VALUE; m_remaining_risk=EMPTY_VALUE;
+      m_risk_ms=0; m_remaining_ms=0; m_remaining_stale=true; m_risk_overrun=false;
      }
 
    bool Save()
@@ -439,9 +445,9 @@ private:
       return false;
      }
 
-   double DirectionalAccountVolume()
+   double DirectionalAccountVolume(const VG_DIRECTION direction)
      {
-      const long side=(m_record.plan.direction==VG_BUY ? POSITION_TYPE_BUY : POSITION_TYPE_SELL);
+      const long side=(direction==VG_BUY ? POSITION_TYPE_BUY : POSITION_TYPE_SELL);
       double total=0.0;
       for(int i=PositionsTotal()-1;i>=0;i--)
          if(PositionGetTicket(i)!=0 && PositionGetString(POSITION_SYMBOL)==m_symbol &&
@@ -455,9 +461,46 @@ private:
                          kind==ORDER_TYPE_BUY_STOP || kind==ORDER_TYPE_BUY_STOP_LIMIT);
          const bool sell=(kind==ORDER_TYPE_SELL || kind==ORDER_TYPE_SELL_LIMIT ||
                           kind==ORDER_TYPE_SELL_STOP || kind==ORDER_TYPE_SELL_STOP_LIMIT);
-         if(m_record.plan.direction==VG_BUY ? buy : sell) total+=OrderGetDouble(ORDER_VOLUME_CURRENT);
+         if(direction==VG_BUY ? buy : sell) total+=OrderGetDouble(ORDER_VOLUME_CURRENT);
         }
       return total;
+     }
+
+   void PlanningContext(const MqlTick &tick,const VG_DIRECTION dir,VGPlanningContext &c)
+     {
+      ZeroMemory(c);
+      c.tick=tick; c.base=m_base; c.minimum=m_min; c.maximum=m_max; c.step=m_step;
+      c.cost=m_cost; c.costs_known=m_cost_known;
+      c.ledger=m_deal_net; c.ledger_known=m_net_known && m_reconciled && !m_dirty;
+      c.live_count=m_live_count; c.executed=m_record.executed;
+      c.fixed_max=m_config.fixed_tp_max; c.recovery_offset=m_config.recovery_offset;
+      if(m_record.phase!=VG_FLAT)
+        { c.base=m_record.base_lot; c.fixed_max=m_record.fixed_tp_max; c.recovery_offset=m_record.recovery_offset; }
+      c.free_margin=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+      c.account_volume=DirectionalAccountVolume(dir);
+      c.volume_limit=SymbolInfoDouble(m_symbol,SYMBOL_VOLUME_LIMIT);
+      c.tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+      for(int i=0;i<m_live_count;i++) c.live[i]=m_live[i];
+     }
+
+   bool RefreshActualRisk(const MqlTick &tick)
+     {
+      if(m_record.planning_policy!=RISK_NORMALIZED) return true;
+      double net;
+      m_actual_risk=EMPTY_VALUE; m_risk_ms=tick.time_msc;
+      if(!m_reconciled || m_dirty || !m_net_known || m_live_count<=0 ||
+         !Project(VGInvalidation(m_record.plan),0.0,0.0,net))
+        { m_risk_overrun=false; return false; }
+      m_actual_risk=MathMax(0.0,-net);
+      m_risk_overrun=m_actual_risk>m_record.risk_budget;
+      return !m_risk_overrun;
+     }
+
+   bool MonetaryBoundary(const double quote,double &net)
+     {
+      if(m_record.loss_cap<=0.0) return false;
+      if(m_record.planning_policy==RISK_NORMALIZED && (!m_reconciled || m_dirty || !m_net_known)) return false;
+      return Project(quote,0.0,0.0,net) && net<=-m_record.loss_cap;
      }
 
    bool ResearchReject(const string reason,const int level)
@@ -476,7 +519,7 @@ private:
          !VGValidNumber(actual_quote)) return ResearchReject("INVALID_INPUT_OR_LEDGER",first_level);
       double volumes[VG_MAX_PIVOTS],entries[VG_MAX_PIVOTS];
       int count=0;
-      double total_volume=DirectionalAccountVolume();
+      double total_volume=DirectionalAccountVolume(m_record.plan.direction);
       const double volume_limit=SymbolInfoDouble(m_symbol,SYMBOL_VOLUME_LIMIT);
       const double free_margin=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
       const double invalidation=VGInvalidation(m_record.plan);
@@ -683,6 +726,8 @@ private:
       m_record.pending_retcode=0;
       m_record.pending_time=tick.time;
       m_record.pending_deal=0;
+      if(m_record.planning_policy==RISK_NORMALIZED && !VGValidateBasketRecord(m_record))
+        { Recovery("invalid normalized entry intent"); return false; }
       if(!Save()) { Recovery("cannot persist entry intent"); return false; }
       const bool sent=OrderSend(req,res);
       if(vg_research.Enabled()) vg_research.Event("ENTRY_REQUEST",m_record.identity,level,
@@ -837,7 +882,7 @@ private:
          Closing("invalidation"); SendClose(tick); return true;
         }
       double net;
-      if(m_record.loss_cap>0.0 && Project(quote,0.0,0.0,net) && net<=-m_record.loss_cap)
+      if(MonetaryBoundary(quote,net))
         {
          Closing("monetary loss cap"); SendClose(tick); return true;
         }
@@ -1360,6 +1405,7 @@ private:
       if(!m_reconciled) m_dirty=true;
       if(filled)
         {
+         m_remaining_stale=true;
          double estimate;
          if(VGEstimateCost(m_symbol,tick.time,estimate)) { m_cost=estimate; m_cost_known=true; }
         }
@@ -1473,6 +1519,12 @@ public:
          Closing("invalidation");
       if(m_record.phase==VG_CLOSING)
         { SendClose(tick); return false; }
+      if(m_record.planning_policy==RISK_NORMALIZED)
+        {
+         // Only actual exposure is valued here; no scenario tree on ticks.
+         m_remaining_stale=(m_remaining_ms!=tick.time_msc);
+         RefreshActualRisk(tick);
+        }
       const double quote=(m_record.plan.direction==VG_BUY ? tick.bid : tick.ask);
       const double entry_quote=(m_record.plan.direction==VG_BUY ? tick.ask : tick.bid);
       if(m_record.plan.depth>0)
@@ -1481,7 +1533,7 @@ public:
          if(reached>m_record.reached) { m_record.reached=reached; if(!Save()) Recovery("cannot persist structural depth"); }
         }
       double net;
-      if(m_live_count>0 && m_record.loss_cap>0.0 && Project(quote,0.0,0.0,net) && net<=-m_record.loss_cap)
+      if(m_live_count>0 && MonetaryBoundary(quote,net))
         { Closing("monetary loss cap"); SendClose(tick); return false; }
       if(m_live_count>0 && m_record.trailing_armed &&
          (m_record.plan.direction==VG_BUY ? quote<=m_record.trail_stop : quote>=m_record.trail_stop))
@@ -1510,10 +1562,28 @@ public:
          "direction="+IntegerToString((int)signal.direction)+";pivot="+VGRNum(signal.pivot)+";quote="+VGRNum(signal.quote));
       if(!Flat() || signal.direction==VG_NEUTRAL || !VGTradeAllowed() || OwnOrders())
         { if(vg_research.Enabled()) vg_research.Event("INITIAL_REJECT",0,1,"NOT_FLAT_OR_PERMISSION"); return; }
-      if(m_config.planning_policy==RISK_NORMALIZED)
-        { Status("ENTRY BLOCKED: normalized lifecycle not integrated"); return; }
       VGPlan plan;
-      if(!VGBuildPlan(ladder,signal,m_config,plan)) { Status("ENTRY BLOCKED: insufficient real pivots"); return; }
+      const bool normalized=(m_config.planning_policy==RISK_NORMALIZED);
+      double equity=0.0,budget=0.0,volume=0.0,loss=0.0,margin=0.0;
+      int structural_max=0;
+      if(normalized)
+        {
+         equity=AccountInfoDouble(ACCOUNT_EQUITY);
+         if(!VGRiskBudget(equity,m_config.grid_risk_percent,m_config.loss_cap,budget))
+           { Status("ENTRY BLOCKED: invalid normalized budget"); return; }
+         VGPlanningContext context; PlanningContext(tick,signal.direction,context);
+         CVGPlanningMarket market; market.symbol=m_symbol;
+         VGPlanResult candidates[VG_MAX_PIVOTS],selected;
+         if(!VGSelectRiskPlan(market,context,ladder,signal,m_config,budget,false,candidates,selected,structural_max))
+           { Status("ENTRY BLOCKED: no risk-feasible candidate"); return; }
+         plan=selected.plan; volume=selected.next_volume; loss=selected.loss; margin=selected.margin;
+        }
+      else
+        {
+         if(!VGBuildPlan(ladder,signal,m_config,plan))
+           { Status("ENTRY BLOCKED: insufficient real pivots"); return; }
+         structural_max=plan.depth;
+        }
       if(vg_research.Enabled()) vg_research.Event("STRUCTURAL_PLAN",0,1,
          StringFormat("configured=%d;planned=%d;direction=%d;start_index=%d;invalidation=%s;adverse_available=%d;favorable_available=%d",
             m_config.max_levels,plan.depth,(int)plan.direction,plan.start,VGRNum(VGInvalidation(plan)),
@@ -1525,24 +1595,28 @@ public:
       m_record.fixed_tp_max=m_config.fixed_tp_max;
       m_record.recovery_offset=m_config.recovery_offset;
       m_record.trailing_offset=m_config.trailing_offset;
-      m_record.loss_cap=m_config.loss_cap;
+      m_record.loss_cap=(normalized ? budget : m_config.loss_cap);
       m_record.original_cap=m_config.loss_cap;
-      m_record.planning_policy=LEGACY_PLAN;
-      m_record.structural_max=plan.depth;
+      m_record.planning_policy=m_config.planning_policy;
+      m_record.initiation_equity=equity;
+      m_record.risk_percent=(normalized ? m_config.grid_risk_percent : 0.0);
+      m_record.risk_budget=budget;
+      m_record.structural_max=structural_max;
       m_record.base_lot=m_base;
       m_record.macro_tf=m_config.macro_tf; m_record.pivot_tf=m_config.pivot_tf;
       m_record.micro_tf=m_config.micro_tf; m_record.regime_filter=m_config.regime_filter;
       m_config_matches=true;
       const double quote=(plan.direction==VG_BUY ? tick.bid : tick.ask);
       if(VGBoundaryReached(plan,quote)) { Status("ENTRY BLOCKED: gap at invalidation"); return; }
-      double volume,loss,margin;
-      if(!Preflight(tick,1,signal.quote,volume,loss,margin))
+      if(!normalized && !Preflight(tick,1,signal.quote,volume,loss,margin))
         { Status("ENTRY BLOCKED: full plan infeasible (cost/TP/recovery/margin/loss)"); return; }
       if(!MQLInfoInteger(MQL_OPTIMIZATION))
          PrintFormat("VWAP Grid: planned depth=%d loss=%.2f margin=%.2f costs=%s",
                      plan.depth,loss,margin,m_cost_known ? "estimated" : "provisional");
       m_record.planned_loss=loss; m_record.planned_margin=margin;
       m_record.initial_risk=loss; m_record.initial_risk_known=true; m_record.initial_cost_known=m_cost_known;
+      if(normalized)
+        { m_remaining_risk=loss; m_remaining_ms=tick.time_msc; m_remaining_stale=false; }
       m_sequence++;
       m_record.identity=(long)tick.time_msc+m_sequence;
       m_record.phase=VG_OPENING;
@@ -1675,7 +1749,20 @@ public:
       if(vg_research.Enabled()) vg_research.Event("ADDITION_SIGNAL",m_record.identity,level,"quote="+VGRNum(quote));
       if(VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? tick.bid : tick.ask)) return;
       double volume,loss,margin;
-      if(!Preflight(tick,level,quote,volume,loss,margin))
+      if(m_record.planning_policy==RISK_NORMALIZED)
+        {
+         if(!RefreshActualRisk(tick))
+           { Status(m_risk_overrun ? "RISK OVERRUN: additions blocked" : "ADDITION BLOCKED: risk unavailable"); return; }
+         VGPlanningContext context; PlanningContext(tick,m_record.plan.direction,context);
+         CVGPlanningMarket market; market.symbol=m_symbol;
+         VGPlanResult candidate;
+         const bool valid=VGEvaluatePlan(market,context,m_record.plan,level,m_record.risk_budget,false,candidate);
+         m_remaining_risk=(candidate.complete ? candidate.loss : EMPTY_VALUE);
+         m_remaining_ms=tick.time_msc; m_remaining_stale=false;
+         if(!valid) { Status("ADDITION BLOCKED: "+candidate.reason); return; }
+         volume=candidate.next_volume; loss=candidate.loss; margin=candidate.margin;
+        }
+      else if(!Preflight(tick,level,quote,volume,loss,margin))
         { Status("ADDITION BLOCKED: remaining plan infeasible"); return; }
       if(!MQLInfoInteger(MQL_OPTIMIZATION))
          PrintFormat("VWAP Grid: level=%d volume=%.8f planned loss=%.2f margin=%.2f costs=%s",

@@ -675,7 +675,18 @@ void PlanningScenarios()
    c.free_margin=5.0;
    Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
          "Funding can reject a risk-affordable candidate");
-   c.free_margin=1000.0; c.ledger_known=false;
+   c.free_margin=1000.0;
+   signal.direction=VG_BUY; c.tick.ask=100.0; c.tick.bid=99.0;
+   VGPlan p; VGBuildPlan(ladder,signal,cfg,p);
+   c.live_count=1; c.executed=1; c.live[0].price=100.0; c.live[0].volume=0.01;
+   c.tick.ask=90.0; c.tick.bid=89.0; c.account_volume=0.01;
+   Check(VGEvaluatePlan(market,c,p,2,30.0,false,selected) && selected.visited==1 &&
+         MathAbs(selected.loss-30.0)<1e-8 && MathAbs(selected.next_volume-0.01)<1e-9,
+         "Remaining suffix uses actual first fill and executable next quote");
+   c.live[0].price=105.0;
+   Check(!VGEvaluatePlan(market,c,p,2,20.0,false,selected) &&
+         selected.reason=="EXPOSURE_RISK_OVERRUN","Existing overrun blocks new exposure before scenario expansion");
+   c.live_count=0; c.executed=0; c.ledger_known=false;
    Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
          "Unknown ledger cannot authorize exposure");
   }
