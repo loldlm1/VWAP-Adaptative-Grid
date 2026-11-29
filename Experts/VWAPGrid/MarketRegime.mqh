@@ -26,9 +26,9 @@ void VGRegimeUnknown(VGRegimeDecision &state)
 bool VGNearestRank80(const double &values[],const int count,double &value)
   {
    value=EMPTY_VALUE;
-   if(count<1 || count>ArraySize(values)) return false;
-   double sorted[];
-   if(ArrayResize(sorted,count)!=count) return false;
+   if(count<1 || count>VG_REGIME_SESSIONS || count>ArraySize(values)) return false;
+   double sorted[VG_REGIME_SESSIONS];
+   ArrayInitialize(sorted,EMPTY_VALUE);
    for(int i=0;i<count;i++)
      {
       if(!VGValidNumber(values[i])) return false;

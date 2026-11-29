@@ -2,7 +2,7 @@
 
 A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pullbacks in the macro VWAP direction, build exposure at frozen pivot levels, and capture recoveries through pressure-adaptive basket exits.
 
-**Status:** functional design approved (Q1–Q32); ready for the explicitly selected Matt to-spec stage. No EA implementation, native compilation, backtest evidence, or live-trading approval yet.
+**Status:** v0.1.0 development in [draft PR #9](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/9). T01 native scenarios passed 21/21 per owner evidence; T02–T05 code is provisionally integrated for the approved cumulative QA batch. Native compilation and behavior verification of the new batch, full recovery, final Pandora visualization, and independent review remain pending. Not a live-trading release.
 
 ## Start here
 
@@ -11,7 +11,7 @@ A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pul
 - [Validation plan](docs/validation.md): acceptance seams and research protocol.
 - [GLOSSARY.md](GLOSSARY.md): shared domain language.
 
-Development is conducted in ChatGPT chat with GitHub, following the pinned Matt workflow instructions. The native plugin and private global setup are not vendored here. See [engineering reference](docs/engineering-reference.md) for the Chu-derived design conventions. GitHub Issues is the canonical tracker for approved specs and tickets. The approved functional design is not yet a published implementation spec.
+Development is conducted in ChatGPT chat with GitHub, following the pinned Matt workflow instructions. The native plugin and private global setup are not vendored here. See [engineering reference](docs/engineering-reference.md) for the Chu-derived design conventions. GitHub Issues is the canonical tracker for approved specs and tickets. The approved functional design is published as [Story #1](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/1). Use the [cumulative native QA instructions](docs/t01-native-check.md) with the single test EA.
 
 ## Scope and risk
 

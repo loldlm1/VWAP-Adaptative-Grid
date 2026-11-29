@@ -1,6 +1,6 @@
 # Validation and research plan
 
-Status: planned checks only. No source code, compilation, native runtime proof, backtest or walk-forward has been executed.
+Status: T01 owner evidence shows 21/21 native scenarios passed and diagnostic EA initialization. T02–T05 implementation is provisionally integrated for cumulative native QA; its 57 assertions are prepared, not observed passes. Detailed adapter, lifecycle, broker execution, recovery, renderer parity, final review and research evidence remain pending. No profitability or release claim.
 
 ## Public behavior seams
 

@@ -128,24 +128,22 @@ public:
         }
       const bool need_m1=(!m_loaded || m_minute!=minute);
       const bool need_pivot=(!m_pivots_loaded || m_ladder.period!=pivot_anchor);
-      if(need_m1 || need_pivot)
+      const bool attempt=(m_last_attempt!=now);
+      if((need_m1 || need_pivot) && attempt) m_last_attempt=now;
+      // A valid macro snapshot is useful to an existing frozen basket even
+      // when the new micro anchor or current (unfrozen) ladder is unavailable.
+      if(need_m1 && (!attempt || !LoadClosed(symbol,c,minute)))
         {
-         // At most one recovery attempt per broker second, not every tick.
-         if(m_last_attempt==now) return false;
-         m_last_attempt=now;
-         if(need_m1 && !LoadClosed(symbol,c,minute))
-           {
-            m_loaded=false;
-            return false;
-           }
-         if(need_pivot && !LoadPivots(symbol,c,pivot_anchor))
-           {
-            m_pivots_loaded=false;
-            return false;
-           }
+         m_loaded=false;
+         return false;
         }
       VGSnapshot(m_pair.macro,now,c.macro_tf,macro);
       VGSnapshot(m_pair.micro,now,c.pivot_tf,micro);
+      if(need_pivot && (!attempt || !LoadPivots(symbol,c,pivot_anchor)))
+        {
+         m_pivots_loaded=false;
+         return false;
+        }
       if(!macro.valid || !micro.valid || !m_pivots_loaded) return false;
       ladder=m_ladder;
       return true;

@@ -82,13 +82,15 @@ void OnTick()
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset();
-      g_basket.PauseAdds();
+      if(!can_start && macro.valid)
+         g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
+      else g_basket.PauseAdds();
       if(g_last_status!="MARKET DATA UNAVAILABLE")
         {
          g_last_status="MARKET DATA UNAVAILABLE";
-         Print("VWAP Grid T01: ",g_last_status);
+         Print("VWAP Grid: ",g_last_status);
         }
-      if(g_diagnostic_ui) Comment("VWAP Adaptive Grid | T01\nMARKET DATA UNAVAILABLE\nProtection remains active");
+      if(g_diagnostic_ui) Comment("VWAP Adaptive Grid | Development\nMARKET DATA UNAVAILABLE\nProtection remains active");
       return;
      }
 
@@ -102,7 +104,7 @@ void OnTick()
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
-      PrintFormat("VWAP Grid T01: %s | direction=%s pivot=%s quote=%s",
+      PrintFormat("VWAP Grid: %s | direction=%s pivot=%s quote=%s",
                   signal.reason,EnumToString(signal.direction),
                   signal.pivot_index>=0 ? DoubleToString(signal.pivot,_Digits) : "n/a",
                   signal.pivot_index>=0 ? DoubleToString(signal.quote,_Digits) : "n/a");
