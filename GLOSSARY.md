@@ -56,3 +56,11 @@
 - **Protection shortfall:** Positive difference between desired monetary floor and the estimated profit at committed protection, distinct from realized execution slippage.
 - **Profit giveback:** Difference between a policy's valid maximum observed net profit and its exit net profit estimate, or the corresponding observed realized outcome when measuring an actual basket.
 - **Broker protection estimate:** Projected aggregate net outcome based on actual confirmed individual broker SL prices; not equivalent to a simultaneous or guaranteed realized basket exit.
+
+## Risk-normalized planning (v0.3.0 design)
+
+- **Planning policy:** The basket's rules for selecting its initial structural plan and assessing monetary feasibility, independent of its exit policy.
+- **Risk budget:** Frozen account-currency amount derived from equity at basket initiation and the configured risk percentage, used as a projected-loss ceiling rather than an exposure target.
+- **Effective risk budget:** The smaller of the equity-derived budget and an enabled absolute monetary loss cap, or the equity-derived budget alone when that cap is disabled.
+- **Candidate plan:** A prospective contiguous sequence of real entry levels and its own reserved invalidation, evaluated before selecting the basket's frozen plan.
+- **Risk-normalized planning:** Selection of a structurally valid basket plan under a frozen monetary risk budget and execution feasibility constraints.
