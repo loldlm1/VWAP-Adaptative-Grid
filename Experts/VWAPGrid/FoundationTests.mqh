@@ -823,6 +823,53 @@ void GeometryFeasibilityScenarios()
          "Remaining sparse geometry revalidates actual exposure without excluded fills");
   }
 
+// --- Recovery-efficient selection and volatility readiness ---
+void GeometrySelectionScenarios()
+  {
+   VGPivotLadder ladder; VGClearLadder(ladder); ladder.count=9;
+   for(int i=0;i<9;i++) ladder.prices[i]=60.0+5.0*i;
+   VGConfig cfg; ZeroMemory(cfg); cfg.max_levels=6; cfg.fixed_tp_max=2;
+   cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY;
+   signal.pivot_index=6; signal.pivot=90.0;
+   VGPlanResult a[3];
+   for(int i=0;i<3;i++)
+     {
+      ZeroMemory(a[i]); a[i].status=VG_PLAN_FEASIBLE; a[i].complete=true; a[i].geometry_metrics_complete=true;
+      VGBuildGeometry(ladder,signal,cfg,1|(i==0 ? 0 : 1<<i),a[i].plan);
+      a[i].nrd=0.2+i; a[i].rbr=0.1+i; a[i].loss=10.0+i;
+      a[i].peak_lots=0.01+0.01*i; a[i].coverage=5.0*i;
+      a[i].ase=(i==0 ? EMPTY_VALUE : (i==1 ? 0.6 : 0.1));
+     }
+   bool fallback;
+   Check(VGSelectGeometry(a,3,RECOVERY_FIRST,true,fallback)==1 && !fallback,
+         "Recovery prioritizes feasible accumulation when requested");
+   Check(VGSelectGeometry(a,3,SPACING_FIRST,true,fallback)==2 &&
+         VGSelectGeometry(a,3,COVERAGE_FIRST,true,fallback)==2,
+         "Spacing and coverage select their respective Pareto multi-entry winner");
+   Check(VGSelectGeometry(a,3,RECOVERY_FIRST,false,fallback)==0 &&
+         VGSelectGeometry(a,3,SPACING_FIRST,false,fallback)==0 &&
+         VGSelectGeometry(a,3,COVERAGE_FIRST,false,fallback)==2,
+         "Singleton comparison uses recovery ordering instead of fabricated ASE");
+   a[1].geometry_metrics_complete=false; a[2].geometry_metrics_complete=false;
+   Check(VGSelectGeometry(a,3,RECOVERY_FIRST,true,fallback)==-1 && fallback,
+         "Missing multi-entry metrics invoke normalized fallback instead of accidental singleton");
+   a[1].status=VG_PLAN_BUDGET; a[2].status=VG_PLAN_BUDGET;
+   Check(VGSelectGeometry(a,3,SPACING_FIRST,true,fallback)==0 && !fallback,
+         "Single entry is allowed when no multi-entry geometry is financially feasible");
+   a[0].status=VG_PLAN_BUDGET;
+   Check(VGSelectGeometry(a,3,RECOVERY_FIRST,true,fallback)==-1 && !fallback,
+         "No financially feasible geometry rejects opportunity without diagnostic fallback");
+   VGVWAPSnapshot micro; ZeroMemory(micro);
+   const datetime now=D'2026.11.23 10:10:00';
+   micro.valid=true; micro.anchor=D'2026.11.23 10:00:00'; micro.sigma=2.0; micro.observations=9;
+   Check(!VGVolatilityReady(micro,now,PERIOD_H1,1.0),"Nine observations are immature");
+   micro.observations=10;
+   Check(VGVolatilityReady(micro,now,PERIOD_H1,1.0) &&
+         !VGVolatilityReady(micro,now+3600,PERIOD_H1,1.0) &&
+         !VGVolatilityReady(micro,now,PERIOD_H1,3.0),"Readiness requires current anchor and usable tick-scale volatility");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
@@ -852,6 +899,7 @@ int VGRunFoundationTests()
    ResearchScenarios();
    FrozenGeometryScenarios();
    GeometryFeasibilityScenarios();
+   GeometrySelectionScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;

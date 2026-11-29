@@ -299,8 +299,7 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
          if(spacing_valid && VGPlannedCount(plan)>1) out.ase=ase;
          out.geometry_metrics_complete=out.complete && out.rbr_count==out.expected &&
             out.nrd_count==out.expected && VGValidNumber(out.rbr) && VGValidNumber(out.nrd) &&
-            VGValidNumber(out.nsc) && VGValidNumber(out.loss) && VGValidNumber(out.peak_lots) &&
-            (VGPlannedCount(plan)==1 || VGValidNumber(out.ase));
+            VGValidNumber(out.nsc) && VGValidNumber(out.loss) && VGValidNumber(out.peak_lots);
         }
      }
    return out.complete;
@@ -366,6 +365,118 @@ int VGEvaluateGeometries(CVGPlanningMarket &market,const VGPlanningContext &c,
       count++;
      }
    return count;
+  }
+
+bool VGGeometryFinanciallyFeasible(const VGPlanResult &r)
+  {
+   return r.status==VG_PLAN_FEASIBLE && r.complete && VGValidGeometry(r.plan);
+  }
+
+bool VGGeometryComparable(const VGPlanResult &r,const bool spacing)
+  {
+   return VGGeometryFinanciallyFeasible(r) && r.geometry_metrics_complete &&
+          VGValidNumber(r.rbr) && VGValidNumber(r.nrd) && VGValidNumber(r.loss) &&
+          VGValidNumber(r.peak_lots) && VGValidNumber(r.coverage) &&
+          (!spacing || (VGPlannedCount(r.plan)>1 && VGValidNumber(r.ase)));
+  }
+
+bool VGGeometryDominates(const VGPlanResult &a,const VGPlanResult &b,const bool spacing)
+  {
+   const int ac=VGPlannedCount(a.plan),bc=VGPlannedCount(b.plan);
+   if(a.loss>b.loss || a.rbr>b.rbr || a.nrd>b.nrd || a.peak_lots>b.peak_lots ||
+      a.coverage<b.coverage || ac<bc || (spacing && a.ase>b.ase)) return false;
+   return a.loss<b.loss || a.rbr<b.rbr || a.nrd<b.nrd || a.peak_lots<b.peak_lots ||
+          a.coverage>b.coverage || ac>bc || (spacing && a.ase<b.ase);
+  }
+
+// Final canonical tie: compare selected original structural indices, not masks.
+bool VGGeometryIndexBefore(const VGPlan &a,const VGPlan &b)
+  {
+   int ia=1,ib=1;
+   while(true)
+     {
+      while(ia<=a.depth && !VGLevelSelected(a,ia)) ia++;
+      while(ib<=b.depth && !VGLevelSelected(b,ib)) ib++;
+      if(ia>a.depth || ib>b.depth) return ia>a.depth && ib<=b.depth;
+      if(ia!=ib) return ia<ib;
+      ia++; ib++;
+     }
+  }
+
+bool VGGeometryBetter(const VGPlanResult &a,const VGPlanResult &b,const VG_GEOMETRY_RULE rule)
+  {
+   if(rule==SPACING_FIRST && a.ase!=b.ase) return a.ase<b.ase;
+   if(rule==COVERAGE_FIRST && a.coverage!=b.coverage) return a.coverage>b.coverage;
+   if(a.nrd!=b.nrd) return a.nrd<b.nrd;
+   if(rule==RECOVERY_FIRST && a.rbr!=b.rbr) return a.rbr<b.rbr;
+   if(a.loss!=b.loss) return a.loss<b.loss;
+   if(rule!=RECOVERY_FIRST && a.rbr!=b.rbr) return a.rbr<b.rbr;
+   if(a.peak_lots!=b.peak_lots) return a.peak_lots<b.peak_lots;
+   if(a.coverage!=b.coverage) return a.coverage>b.coverage;
+   const int ac=VGPlannedCount(a.plan),bc=VGPlannedCount(b.plan);
+   if(ac!=bc) return ac>bc;
+   return VGGeometryIndexBefore(a.plan,b.plan);
+  }
+
+// pool=0 all, 1 singleton, 2 multi-entry. The spacing frontier is only defined for pool 2.
+bool VGGeometryInPool(const VGPlanResult &r,const int pool,const bool spacing)
+  {
+   const int n=VGPlannedCount(r.plan);
+   return VGGeometryComparable(r,spacing) && (pool==0 || (pool==1 ? n==1 : n>1));
+  }
+
+bool VGGeometryOnFrontier(const VGPlanResult &all[],const int count,const int index,
+                          const int pool,const bool spacing)
+  {
+   if(count<0 || count>ArraySize(all) || index<0 || index>=count ||
+      !VGGeometryInPool(all[index],pool,spacing)) return false;
+   for(int i=0;i<count;i++)
+      if(i!=index && VGGeometryInPool(all[i],pool,spacing) &&
+         VGGeometryDominates(all[i],all[index],spacing)) return false;
+   return true;
+  }
+
+int VGGeometryPoolWinner(const VGPlanResult &all[],const int count,const int pool,
+                         const VG_GEOMETRY_RULE rule)
+  {
+   int best=-1;
+   const bool spacing=(rule==SPACING_FIRST);
+   for(int i=0;i<count;i++)
+      if(VGGeometryOnFrontier(all,count,i,pool,spacing) &&
+         (best<0 || VGGeometryBetter(all[i],all[best],rule))) best=i;
+   return best;
+  }
+
+int VGSelectGeometry(const VGPlanResult &all[],const int count,const VG_GEOMETRY_RULE rule,
+                      const bool prefer_multi,bool &fallback)
+  {
+   fallback=false;
+   if(count<0 || count>ArraySize(all) || rule<RECOVERY_FIRST || rule>COVERAGE_FIRST) return -1;
+   bool feasible=false,multi_feasible=false;
+   for(int i=0;i<count;i++)
+      if(VGGeometryFinanciallyFeasible(all[i]))
+        {
+         feasible=true;
+         if(VGPlannedCount(all[i].plan)>1) multi_feasible=true;
+        }
+   if(!feasible) return -1;
+   int chosen=-1;
+   if(prefer_multi)
+     {
+      if(multi_feasible) chosen=VGGeometryPoolWinner(all,count,2,rule);
+      else chosen=VGGeometryPoolWinner(all,count,1,rule==SPACING_FIRST ? RECOVERY_FIRST : rule);
+     }
+   else if(rule==SPACING_FIRST)
+     {
+      const int single=VGGeometryPoolWinner(all,count,1,RECOVERY_FIRST);
+      const int multi=VGGeometryPoolWinner(all,count,2,SPACING_FIRST);
+      if(single<0) chosen=multi;
+      else if(multi<0) chosen=single;
+      else chosen=VGGeometryBetter(all[multi],all[single],RECOVERY_FIRST) ? multi : single;
+     }
+   else chosen=VGGeometryPoolWinner(all,count,0,rule);
+   fallback=(chosen<0);
+   return chosen;
   }
 
 #endif

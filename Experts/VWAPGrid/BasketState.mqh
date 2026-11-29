@@ -433,7 +433,11 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
          if(stored.planning_policy==RECOVERY_EFFICIENT &&
             (!stored.volatility_ready || !VGValidNumber(stored.planning_sigma) || stored.planning_sigma<=0.0 ||
              !stored.geometry_metrics_known || stored.geometry_fallback!=VG_GEOMETRY_NONE ||
-             stored.plan.selected_mask==0)) return false;
+             stored.plan.selected_mask==0 || !VGValidNumber(stored.geometry_rbr) || stored.geometry_rbr<0.0 ||
+             !VGValidNumber(stored.geometry_nrd) || stored.geometry_nrd<0.0 ||
+             !VGValidNumber(stored.geometry_nsc) || stored.geometry_nsc<0.0 ||
+             !VGValidNumber(stored.geometry_peak_lots) || stored.geometry_peak_lots<=0.0 ||
+             (stored.geometry_rule==SPACING_FIRST && VGPlannedCount(stored.plan)>1 && !VGValidNumber(stored.geometry_ase)))) return false;
         }
       else if(stored.geometry_fallback!=VG_GEOMETRY_NONE) return false;
       if(stored.phase!=VG_FLAT)

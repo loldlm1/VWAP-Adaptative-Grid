@@ -69,6 +69,11 @@ enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1, RECOVERY_EFFICIENT=2
 enum VG_GEOMETRY_RULE { RECOVERY_FIRST=0, SPACING_FIRST=1, COVERAGE_FIRST=2 };
 enum VG_GEOMETRY_FALLBACK { VG_GEOMETRY_NONE=0, VG_GEOMETRY_VOLATILITY=1, VG_GEOMETRY_METRICS=2 };
 
+bool VGNormalizedPolicy(const VG_PLANNING_POLICY policy)
+  {
+   return policy==RISK_NORMALIZED || policy==RECOVERY_EFFICIENT;
+  }
+
 bool VGRiskBudget(const double equity,const double percent,const double absolute_cap,double &budget)
   {
    budget=EMPTY_VALUE;
@@ -105,6 +110,8 @@ struct VGConfig
    double          profit_lock_percent;
    VG_PLANNING_POLICY planning_policy;
    double          grid_risk_percent;
+   VG_GEOMETRY_RULE geometry_rule;
+   bool            prefer_multi_entry;
   };
 
 bool VGValidateConfig(const VGConfig &c,string &reason)
@@ -130,11 +137,13 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
    else if(c.exit_policy==ADAPTIVE && (!VGValidNumber(c.profit_lock_percent) ||
            c.profit_lock_percent<=0.0 || c.profit_lock_percent>=100.0))
       reason="Profit_Lock_Percent must be strictly between 0 and 100";
-   else if(c.planning_policy!=LEGACY_PLAN && c.planning_policy!=RISK_NORMALIZED)
+   else if(c.planning_policy!=LEGACY_PLAN && !VGNormalizedPolicy(c.planning_policy))
       reason="Invalid Planning_Policy";
-   else if(c.planning_policy==RISK_NORMALIZED && (!VGValidNumber(c.grid_risk_percent) ||
+   else if(VGNormalizedPolicy(c.planning_policy) && (!VGValidNumber(c.grid_risk_percent) ||
            c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))
       reason="Grid_Risk_Percent must be strictly between 0 and 100";
+   else if(c.planning_policy==RECOVERY_EFFICIENT && (c.geometry_rule<RECOVERY_FIRST || c.geometry_rule>COVERAGE_FIRST))
+      reason="Invalid Geometry_Selection_Rule";
    return reason=="";
   }
 

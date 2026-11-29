@@ -27,6 +27,8 @@ input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
 input double Profit_Lock_Percent=50.0;
 input VG_PLANNING_POLICY Planning_Policy=LEGACY_PLAN;
 input double Grid_Risk_Percent=2.0;
+input VG_GEOMETRY_RULE Geometry_Selection_Rule=SPACING_FIRST;
+input bool Prefer_Multi_Entry=true;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -64,6 +66,8 @@ int OnInit()
    g_config.profit_lock_percent=Profit_Lock_Percent;
    g_config.planning_policy=Planning_Policy;
    g_config.grid_risk_percent=Grid_Risk_Percent;
+   g_config.geometry_rule=Geometry_Selection_Rule;
+   g_config.prefer_multi_entry=Prefer_Multi_Entry;
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
@@ -212,7 +216,7 @@ void OnTick()
    g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,
                       can_start && g_regime.Allowed(macro_direction),signal);
    g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
-   if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder);
+   if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder,micro);
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))

@@ -350,11 +350,11 @@ private:
         {
          ResearchDeals();
          const double initial=(m_record.initial_risk_known ? m_record.initial_risk : EMPTY_VALUE);
-         const double budget=(m_record.planning_policy==RISK_NORMALIZED ? m_record.risk_budget : EMPTY_VALUE);
+         const double budget=(VGNormalizedPolicy(m_record.planning_policy) ? m_record.risk_budget : EMPTY_VALUE);
          vg_research.Event("RISK_RESULT",m_record.identity,0,
             "policy="+EnumToString(m_record.planning_policy)+";net="+VGRNum(m_deal_net)+
             ";initial_risk="+VGRNum(initial)+";budget="+VGRNum(budget)+
-            ";risk_definition="+(m_record.planning_policy==RISK_NORMALIZED ? "SCENARIO_ENVELOPE" : "CONTIGUOUS_PREFLIGHT")+
+            ";risk_definition="+(VGNormalizedPolicy(m_record.planning_policy) ? "SCENARIO_ENVELOPE" : "CONTIGUOUS_PREFLIGHT")+
             ";initial_cost_known="+IntegerToString((int)m_record.initial_cost_known)+
             ";planned_r="+VGRNum(VGRiskMultiple(m_deal_net,initial))+";budget_r="+VGRNum(VGRiskMultiple(m_deal_net,budget)));
          if(m_shadow_seen!=m_record.identity) vg_research.Event("SHADOW_NOT_STARTED",m_record.identity,0,"reason=no_observed_activation_opportunity");
@@ -540,7 +540,7 @@ private:
 
    bool RefreshActualRisk(const MqlTick &tick)
      {
-      if(m_record.planning_policy!=RISK_NORMALIZED) return true;
+      if(!VGNormalizedPolicy(m_record.planning_policy)) return true;
       double net;
       const double prior_risk=m_actual_risk;
       m_actual_risk=EMPTY_VALUE; m_risk_ms=tick.time_msc;
@@ -557,9 +557,9 @@ private:
    bool MonetaryBoundary(const double quote,double &net)
      {
       if(m_record.loss_cap<=0.0) return false;
-      if(m_record.planning_policy==RISK_NORMALIZED && (!m_reconciled || m_dirty || !m_net_known)) return false;
+      if(VGNormalizedPolicy(m_record.planning_policy) && (!m_reconciled || m_dirty || !m_net_known)) return false;
       const bool reached=Project(quote,0.0,0.0,net) && net<=-m_record.loss_cap;
-      if(reached && m_record.planning_policy==RISK_NORMALIZED && vg_research.Enabled())
+      if(reached && VGNormalizedPolicy(m_record.planning_policy) && vg_research.Enabled())
          vg_research.Event("RISK_BUDGET_EXIT",m_record.identity,0,
             "net_est="+VGRNum(net)+";budget="+VGRNum(m_record.risk_budget)+";quote="+VGRNum(quote)+
             ";cost_known="+IntegerToString((int)m_cost_known));
@@ -679,7 +679,7 @@ private:
            }
       double percentages[5]={1.0,2.0,4.0,8.0,0.0};
       percentages[4]=m_config.grid_risk_percent;
-      const int n=(m_config.planning_policy==RISK_NORMALIZED ? 5 : 4);
+      const int n=(VGNormalizedPolicy(m_config.planning_policy) ? 5 : 4);
       for(int i=0;i<n;i++)
         {
          double budget;
@@ -843,7 +843,7 @@ private:
       m_record.pending_retcode=0;
       m_record.pending_time=tick.time;
       m_record.pending_deal=0;
-      if(m_record.planning_policy==RISK_NORMALIZED && !VGValidateBasketRecord(m_record))
+      if(VGNormalizedPolicy(m_record.planning_policy) && !VGValidateBasketRecord(m_record))
         { Recovery("invalid normalized entry intent"); return false; }
       if(!Save()) { Recovery("cannot persist entry intent"); return false; }
       const bool sent=OrderSend(req,res);
@@ -1636,7 +1636,7 @@ public:
          Closing("invalidation");
       if(m_record.phase==VG_CLOSING)
         { SendClose(tick); return false; }
-      if(m_record.planning_policy==RISK_NORMALIZED)
+      if(VGNormalizedPolicy(m_record.planning_policy))
         {
          // Only actual exposure is valued here; no scenario tree on ticks.
          m_remaining_stale=(m_remaining_ms!=tick.time_msc);
@@ -1673,14 +1673,19 @@ public:
       return false;
      }
 
-   void Start(const MqlTick &tick,const VGEntrySignal &signal,const VGPivotLadder &ladder)
+   void Start(const MqlTick &tick,const VGEntrySignal &signal,const VGPivotLadder &ladder,const VGVWAPSnapshot &micro)
      {
       if(vg_research.Enabled()) vg_research.Event("INITIAL_SIGNAL",0,1,
          "direction="+IntegerToString((int)signal.direction)+";pivot="+VGRNum(signal.pivot)+";quote="+VGRNum(signal.quote));
       if(!Flat() || signal.direction==VG_NEUTRAL || !VGTradeAllowed() || OwnOrders())
         { if(vg_research.Enabled()) vg_research.Event("INITIAL_REJECT",0,1,"NOT_FLAT_OR_PERMISSION"); return; }
       VGPlan plan;
-      const bool normalized=(m_config.planning_policy==RISK_NORMALIZED);
+      const bool normalized=VGNormalizedPolicy(m_config.planning_policy);
+      const bool geometry=(m_config.planning_policy==RECOVERY_EFFICIENT);
+      VG_PLANNING_POLICY effective=m_config.planning_policy;
+      VG_GEOMETRY_FALLBACK fallback=VG_GEOMETRY_NONE;
+      bool ready=false;
+      VGPlanResult geometry_selected; ZeroMemory(geometry_selected);
       double equity=0.0,budget=0.0,volume=0.0,loss=0.0,margin=0.0;
       int structural_max=0;
       const bool research=vg_research.Enabled();
@@ -1689,6 +1694,11 @@ public:
       // Explicit initialization also covers the inactive legacy/no-research path.
       ZeroMemory(context);
       if(normalized || research) PlanningContext(tick,signal.direction,context);
+      if(geometry)
+        {
+         ready=VGVolatilityReady(micro,tick.time,m_config.pivot_tf,context.tick_size);
+         if(ready) context.geometry_sigma=micro.sigma;
+        }
       if(research)
         {
          m_opportunity++;
@@ -1704,11 +1714,32 @@ public:
          if(!VGRiskBudget(equity,m_config.grid_risk_percent,m_config.loss_cap,budget))
            { if(research) ResearchAlternatives(tick,signal,ladder,context,observed_equity); ResearchPlanningReject("INVALID_BUDGET"); Status("ENTRY BLOCKED: invalid normalized budget"); return; }
          CVGPlanningMarket market; market.symbol=m_symbol;
-         VGPlanResult candidates[VG_MAX_PIVOTS],selected;
-         const bool feasible=VGSelectRiskPlan(market,context,ladder,signal,m_config,budget,false,candidates,selected,structural_max);
-         if(vg_research.Enabled())
-            for(int i=0;i<VG_MAX_PIVOTS;i++)
-               if(candidates[i].status!=VG_PLAN_UNAVAILABLE) ResearchCandidate(candidates[i],budget,"ACTUAL");
+         VGPlanResult selected;
+         bool feasible=false;
+         if(geometry && ready)
+           {
+            VGPlanResult geometries[VG_MAX_GEOMETRIES];
+            const int count=VGEvaluateGeometries(market,context,ladder,signal,m_config,budget,geometries,structural_max);
+            bool needs_fallback;
+            const int chosen=VGSelectGeometry(geometries,count,m_config.geometry_rule,m_config.prefer_multi_entry,needs_fallback);
+            if(chosen>=0)
+              {
+               selected=geometries[chosen];
+               geometry_selected=selected;
+               feasible=true;
+              }
+            else if(needs_fallback) fallback=VG_GEOMETRY_METRICS;
+           }
+         else if(geometry) fallback=VG_GEOMETRY_VOLATILITY;
+         if(!geometry || fallback!=VG_GEOMETRY_NONE)
+           {
+            effective=RISK_NORMALIZED;
+            VGPlanResult candidates[VG_MAX_PIVOTS];
+            feasible=VGSelectRiskPlan(market,context,ladder,signal,m_config,budget,false,candidates,selected,structural_max);
+            if(vg_research.Enabled())
+               for(int i=0;i<VG_MAX_PIVOTS;i++)
+                  if(candidates[i].status!=VG_PLAN_UNAVAILABLE) ResearchCandidate(candidates[i],budget,"ACTUAL");
+           }
          if(!feasible)
            { if(research) ResearchAlternatives(tick,signal,ladder,context,observed_equity); ResearchPlanningReject("NO_RISK_FEASIBLE_CANDIDATE"); Status("ENTRY BLOCKED: no risk-feasible candidate"); return; }
          plan=selected.plan; volume=selected.next_volume; loss=selected.loss; margin=selected.margin;
@@ -1732,8 +1763,19 @@ public:
       m_record.trailing_offset=m_config.trailing_offset;
       m_record.loss_cap=(normalized ? budget : m_config.loss_cap);
       m_record.original_cap=m_config.loss_cap;
-      m_record.planning_policy=m_config.planning_policy;
+      m_record.planning_policy=effective;
       m_record.requested_policy=m_config.planning_policy;
+      m_record.geometry_rule=m_config.geometry_rule;
+      m_record.prefer_multi_entry=m_config.prefer_multi_entry;
+      m_record.geometry_fallback=fallback;
+      m_record.volatility_ready=ready;
+      m_record.planning_sigma=(geometry && micro.valid ? micro.sigma : EMPTY_VALUE);
+      m_record.geometry_metrics_known=(effective==RECOVERY_EFFICIENT);
+      m_record.geometry_rbr=(m_record.geometry_metrics_known ? geometry_selected.rbr : EMPTY_VALUE);
+      m_record.geometry_nrd=(m_record.geometry_metrics_known ? geometry_selected.nrd : EMPTY_VALUE);
+      m_record.geometry_nsc=(m_record.geometry_metrics_known ? geometry_selected.nsc : EMPTY_VALUE);
+      m_record.geometry_ase=(m_record.geometry_metrics_known ? geometry_selected.ase : EMPTY_VALUE);
+      m_record.geometry_peak_lots=(m_record.geometry_metrics_known ? geometry_selected.peak_lots : EMPTY_VALUE);
       m_record.initiation_equity=equity;
       m_record.risk_percent=(normalized ? m_config.grid_risk_percent : 0.0);
       m_record.risk_budget=budget;
@@ -1837,7 +1879,7 @@ public:
       out.profit_active=m_record.profit_active;
       out.planning_policy=(m_record.phase==VG_FLAT ? m_config.planning_policy : m_record.planning_policy);
       out.initiation_equity=EMPTY_VALUE; out.risk_budget=EMPTY_VALUE;
-      out.risk_percent=(out.planning_policy==RISK_NORMALIZED ? (m_record.phase==VG_FLAT ? m_config.grid_risk_percent : m_record.risk_percent) : EMPTY_VALUE);
+      out.risk_percent=(VGNormalizedPolicy(out.planning_policy) ? (m_record.phase==VG_FLAT ? m_config.grid_risk_percent : m_record.risk_percent) : EMPTY_VALUE);
       out.actual_risk=EMPTY_VALUE; out.remaining_risk=EMPTY_VALUE;
       out.remaining_stale=true;
       out.protection.peak=EMPTY_VALUE; out.protection.desired=EMPTY_VALUE;
@@ -1852,7 +1894,7 @@ public:
       if(!out.active) return;
       out.plan=m_record.plan;
       out.structural_max=m_record.structural_max;
-      if(out.planning_policy==RISK_NORMALIZED)
+      if(VGNormalizedPolicy(out.planning_policy))
         {
          out.initiation_equity=m_record.initiation_equity;
          out.risk_budget=m_record.risk_budget;
@@ -1918,7 +1960,7 @@ public:
       if(vg_research.Enabled()) vg_research.Event("ADDITION_SIGNAL",m_record.identity,level,"quote="+VGRNum(quote));
       if(VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? tick.bid : tick.ask)) return;
       double volume,loss,margin;
-      if(m_record.planning_policy==RISK_NORMALIZED)
+      if(VGNormalizedPolicy(m_record.planning_policy))
         {
          if(!RefreshActualRisk(tick))
            {
