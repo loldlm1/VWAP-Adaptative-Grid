@@ -32,7 +32,7 @@ Exact commit, terminal/build, compiler errors/warnings for both EAs, cumulative 
 
 ## v0.2.0 integrated candidate — single native QA checkpoint
 
-Story #11 / draft PR #19. The owner reported that both EAs compiled at the core checkpoint 26a145a and explicitly deferred the runner to this consolidated checkpoint. That statement is not compilation evidence for later revisions. Compile both existing EAs on the current integration branch. The cumulative native runner contains 111 expected checks (77 baseline + 34 additional); attach it once to a chart or execute it once in Strategy Tester. It submits no orders, and its scenarios execute in OnInit; this is not a multi-day strategy backtest. Capture the compiler output and actual `VWAP GRID NATIVE` summary. No successful result is assumed.
+Story #11 / draft PR #19. The owner reported that both EAs compiled at the core checkpoint 26a145a and explicitly deferred the runner to this consolidated checkpoint. That statement is not compilation evidence for later revisions. Compile both existing EAs on the current integration branch. The cumulative native runner contains 112 expected checks (77 baseline + 35 additional); attach it once to a chart or execute it once in Strategy Tester. It submits no orders, and its scenarios execute in OnInit; this is not a multi-day strategy backtest. Capture the compiler output and actual `VWAP GRID NATIVE` summary. No successful result is assumed.
 
 ### Exploratory smoke and comparison
 

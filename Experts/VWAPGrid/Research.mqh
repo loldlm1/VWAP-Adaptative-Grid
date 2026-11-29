@@ -268,7 +268,8 @@ public:
       string server_stops="";
       for(int i=0;i<p.members && i<VG_MAX_MEMBERS;i++)
          server_stops+=(i==0 ? "" : "|")+VGRNum(p.server_stops[i]);
-      const VGExitState committed=(rejected ? prior : d.next);
+      VGExitState committed=d.next;
+      if(rejected) committed=prior;
       const string detail=StringFormat("active=%d;route=%s;activation_ms=%I64d;target=%s;current_net=%s;cost_known=%d;volume=%s;peak=%s;desired=%s;money_stop=%s;structural_stop=%s;committed_stop=%s;group_net_est=%s;broker_net_est=%s;shortfall=%s;confirmed=%d;members=%d",
          (int)committed.active,EnumToString(committed.route),committed.activation_ms,VGRNum(d.target),
          VGRNum(d.current_net),(int)costs_known,VGRNum(volume),VGRNum(p.peak),

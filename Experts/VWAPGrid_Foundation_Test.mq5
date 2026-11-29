@@ -572,6 +572,11 @@ void ShadowExitScenarios()
    VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,1000,m,adaptive);
    Check(adaptive.status==VG_SHADOW_EXIT && adaptive.last==2000 && adaptive.net==40.0,
          "Observed exit exactly at horizon precedes censoring");
+   VGShadowInit(adaptive,-1);
+   p.rate=EMPTY_VALUE; m.quote=90.0; m.time_ms=1000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   Check(adaptive.status==VG_SHADOW_CENSORED && adaptive.reason==VG_SHADOW_PROJECTION &&
+         !adaptive.observed,"Unavailable shadow projection cannot invent an exit");
   }
 
 int OnInit()

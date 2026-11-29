@@ -46,7 +46,7 @@ Concept review -> approved spec -> approved tickets -> implementation and focuse
 
 ## v0.2.0 integrated candidate — research and acceptance protocol
 
-Story #11 / PR #19. Owner reported successful compilation of the core checkpoint 26a145a and requested batching all native runner and multi-day QA after remaining implementation. This is not evidence of the final revision. The cumulative runner now expects 111 checks; all new assertions, full candidate compile, matched parity, actual binary migration, Demo recovery, broker execution, representative timing and independent review remain unverified. Direct-chat static review cannot replace native gates. Existing baseline exceptions do not transfer.
+Story #11 / PR #19. Owner reported successful compilation of the core checkpoint 26a145a and requested batching all native runner and multi-day QA after remaining implementation. This is not evidence of the final revision. The cumulative runner now expects 112 checks; all new assertions, full candidate compile, matched parity, actual binary migration, Demo recovery, broker execution, representative timing and independent review remain unverified. Direct-chat static review cannot replace native gates. Existing baseline exceptions do not transfer.
 
 First perform the native smoke and technical acceptance in t01-native-check.md. The two ADAPTIVE 50 exploratory exports can identify problems and provide matched conditional Shadow comparisons. Use full real-tick comparisons for actual strategy-level opportunity costs. Predeclare all eight runs, one frozen parameter set per policy/profile, identical dates/history/build/broker conditions within profile. Separate technical qualification from quantitative adoption.
 

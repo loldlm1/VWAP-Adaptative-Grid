@@ -893,7 +893,17 @@ private:
       VGExitDecision probe;
       VGAdaptiveExit(p,m_record.plan,m_record.deepest,m_record.executed,m_record.fixed_tp_max,
                      m_record.trailing_offset,m_cost_known,50.0,m,prior,probe);
-      if(!probe.attempt) return;
+      if(!probe.attempt)
+        {
+         const int next=VGLevelIndex(m_record.plan,m_record.deepest)+(int)m_record.plan.direction;
+         if(!VGValidNumber(probe.current_net) && next>=0 && next<m_record.plan.ladder.count &&
+            (double)m_record.plan.direction*(quote-m_record.plan.ladder.prices[next])>=0.0)
+           {
+            m_shadow_seen=m_record.identity;
+            vg_research.ShadowUnavailable(m_record.identity,"unavailable_net_at_favorable_reference");
+           }
+         return;
+        }
       m_shadow_seen=m_record.identity;
       if(!VGValidNumber(probe.current_net))
         { vg_research.ShadowUnavailable(m_record.identity,"projection"); return; }
