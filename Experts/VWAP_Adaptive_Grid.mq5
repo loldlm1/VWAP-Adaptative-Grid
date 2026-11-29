@@ -23,6 +23,8 @@ input double Max_Grid_Loss_Money=0.0;
 input ulong Magic_Number=26112801;
 input bool Show_Visuals=true;
 input bool Research_Debug=false;
+input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
+input double Profit_Lock_Percent=50.0;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -56,6 +58,8 @@ int OnInit()
    g_config.loss_cap=Max_Grid_Loss_Money;
    g_config.magic=Magic_Number;
    g_config.show_visuals=Show_Visuals;
+   g_config.exit_policy=Exit_Policy;
+   g_config.profit_lock_percent=Profit_Lock_Percent;
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
@@ -67,6 +71,9 @@ int OnInit()
       Print("VWAP Grid: hedging account required");
       return INIT_FAILED;
      }
+   // Intermediate T01 slice: ADAPTIVE cannot trade until the exit engine is integrated.
+   if(Exit_Policy==ADAPTIVE)
+     { Print("ADAPTIVE exit engine pending integration"); return INIT_FAILED; }
    g_market.Reset();
    g_regime.Init(g_config);
    g_signals.Reset();

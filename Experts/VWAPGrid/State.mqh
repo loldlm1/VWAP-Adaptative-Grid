@@ -65,6 +65,9 @@ bool VGAligned(const ENUM_TIMEFRAMES inner,const ENUM_TIMEFRAMES outer)
    return b%a==0 && 86400%b==0;
   }
 
+enum VG_EXIT_POLICY { STRUCTURAL=0, ADAPTIVE=1 };
+enum VG_ACTIVATION_ROUTE { VG_ACT_NONE=0, VG_ACT_MONEY=1, VG_ACT_STRUCTURE=2 };
+
 struct VGConfig
   {
    ENUM_TIMEFRAMES macro_tf;
@@ -83,6 +86,8 @@ struct VGConfig
    double          loss_cap;
    ulong           magic;
    bool            show_visuals;
+   VG_EXIT_POLICY  exit_policy;
+   double          profit_lock_percent;
   };
 
 bool VGValidateConfig(const VGConfig &c,string &reason)
@@ -103,6 +108,11 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
       reason="Invalid depth or offsets";
    else if(!VGValidNumber(c.loss_cap) || c.loss_cap<0.0 || c.magic==0)
       reason="Invalid loss cap or Magic_Number";
+   else if(c.exit_policy!=STRUCTURAL && c.exit_policy!=ADAPTIVE)
+      reason="Invalid Exit_Policy";
+   else if(c.exit_policy==ADAPTIVE && (!VGValidNumber(c.profit_lock_percent) ||
+           c.profit_lock_percent<=0.0 || c.profit_lock_percent>=100.0))
+      reason="Profit_Lock_Percent must be strictly between 0 and 100";
    return reason=="";
   }
 

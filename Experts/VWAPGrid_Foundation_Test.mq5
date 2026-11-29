@@ -303,7 +303,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=4; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=5; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -333,6 +333,43 @@ void DurableStateScenarios()
    Check(VGCloseResolved(false,false,0.10,0.0,0.0,true,TRADE_RETCODE_TIMEOUT) &&
          !VGCloseResolved(false,false,0.10,0.0,0.0,false,TRADE_RETCODE_TIMEOUT),
          "Unknown full close requires deal evidence");
+  }
+
+void ExitPolicyStateScenarios()
+  {
+   VGConfig c;
+   ZeroMemory(c);
+   c.macro_tf=PERIOD_D1; c.pivot_tf=PERIOD_H1; c.micro_tf=PERIOD_M3;
+   c.pivot_type=Camarilla; c.entry_mode=BANDS; c.deviation=2.0;
+   c.max_levels=6; c.recovery_offset=2; c.trailing_offset=1; c.invalidation_offset=1; c.magic=1;
+   string reason;
+   c.exit_policy=STRUCTURAL; c.profit_lock_percent=0.0;
+   Check(VGValidateConfig(c,reason),"Structural ignores inactive lock percent");
+   c.exit_policy=ADAPTIVE;
+   Check(!VGValidateConfig(c,reason),"Adaptive rejects zero lock percent");
+   c.profit_lock_percent=100.0;
+   Check(!VGValidateConfig(c,reason),"Adaptive rejects 100 percent lock");
+   c.profit_lock_percent=50.0;
+   Check(VGValidateConfig(c,reason),"Adaptive accepts interior lock percent");
+   VGBasketRecordV4 old;
+   ZeroMemory(old);
+   old.schema=4; old.phase=VG_ACTIVE; old.identity=123;
+   old.plan.direction=VG_BUY; old.plan.start=2; old.plan.depth=2;
+   old.plan.invalidation_index=0; old.plan.ladder.count=4;
+   for(int i=0;i<4;i++) old.plan.ladder.prices[i]=90.0+5.0*i;
+   old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
+   old.executed=1; old.deepest=1; old.reached=1; old.filled_mask=1; old.member_count=1;
+   old.ids[0]=1234; old.volumes[0]=0.01; old.levels[0]=1;
+   old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
+   old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
+   VGBasketRecord migrated;
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==5 && migrated.exit_policy==STRUCTURAL &&
+         migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
+         migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
+         migrated.sl_pending_stop==100.0 && !migrated.profit_active,
+         "Legacy state preserves identity, exposure, stop and pending modification");
+   old.schema=3;
+   Check(!VGMigrateBasketV4(old,migrated),"Unsupported legacy schema cannot migrate");
   }
 
 void ResearchScenarios()
@@ -379,6 +416,7 @@ int OnInit()
    PressureTrailingScenarios();
    RecoveryScenarios();
    DurableStateScenarios();
+   ExitPolicyStateScenarios();
    ResearchScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);

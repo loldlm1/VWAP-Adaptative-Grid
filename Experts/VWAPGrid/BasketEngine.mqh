@@ -61,7 +61,9 @@ private:
    void ResetRecord()
      {
       ZeroMemory(m_record);
-      m_record.schema=4;
+      m_record.schema=5;
+      m_record.exit_policy=STRUCTURAL;
+      m_record.profit_lock_percent=50.0;
       m_record.trail_reached=-1;
       m_record.phase=VG_FLAT;
       m_live_count=0;
@@ -75,6 +77,7 @@ private:
    bool Save()
      {
       if(m_tester) return true;
+      if(!m_io_ok || m_lock==INVALID_HANDLE) return false;
       const string tmp=m_path+".tmp";
       const int handle=FileOpen(tmp,FILE_BIN|FILE_WRITE|FILE_COMMON);
       if(handle==INVALID_HANDLE) { m_io_ok=false; return false; }
@@ -97,11 +100,26 @@ private:
       if(handle==INVALID_HANDLE) return false;
       VGBasketRecord stored;
       ZeroMemory(stored);
-      const bool size_ok=(FileSize(handle)==sizeof(stored));
-      const uint bytes=(size_ok ? FileReadStruct(handle,stored) : 0);
+      const ulong size=FileSize(handle);
+      bool valid=false,legacy=false;
+      if(size==sizeof(stored))
+         valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
+      else
+        {
+         VGBasketRecordV4 old;
+         ZeroMemory(old);
+         if(size==sizeof(old) && FileReadStruct(handle,old)==sizeof(old))
+           { valid=VGMigrateBasketV4(old,stored); legacy=valid; }
+        }
       FileClose(handle);
-      if(bytes!=sizeof(stored) || !VGValidateBasketRecord(stored)) return false;
+      if(!valid) return false;
       m_record=stored;
+      if(legacy && !Save())
+        {
+         // Preserve the decoded ownership and known stop in memory.
+         m_record.phase=VG_RECOVERY;
+         Status("RECOVERY REQUIRED: migration write failed");
+        }
       return true;
      }
 
@@ -1109,6 +1127,8 @@ public:
             plan.direction==VG_BUY ? plan.start : plan.ladder.count-1-plan.start,
             plan.direction==VG_BUY ? plan.ladder.count-1-plan.start : plan.start));
       m_record.plan=plan;
+      m_record.exit_policy=m_config.exit_policy;
+      m_record.profit_lock_percent=(m_config.exit_policy==ADAPTIVE ? m_config.profit_lock_percent : 50.0);
       m_record.fixed_tp_max=m_config.fixed_tp_max;
       m_record.recovery_offset=m_config.recovery_offset;
       m_record.trailing_offset=m_config.trailing_offset;
