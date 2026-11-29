@@ -236,13 +236,18 @@ private:
      }
 
    void AddRow(VGPanelRow &rows[],int &count,const string label,const string value,
-               const color shade=VG_UI_VALUE,const bool heading=false)
+               const color shade,const bool heading=false)
      {
       if(count>=ArraySize(rows)) return;
       rows[count].label=label; rows[count].value=value;
       rows[count].shade=shade; rows[count].heading=heading;
       count++;
      }
+
+   // MQL5 default arguments require compile-time constants. Keep the
+   // palette in one place and forward through an overload instead.
+   void AddRow(VGPanelRow &rows[],int &count,const string label,const string value)
+     { AddRow(rows,count,label,value,VG_UI_VALUE,false); }
 
    void Section(VGPanelRow &rows[],int &count,const string label)
      { AddRow(rows,count,label,"",VG_UI_SECTION,true); }
