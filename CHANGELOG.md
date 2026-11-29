@@ -2,6 +2,8 @@
 
 ## 0.3.0 — integration candidate (unreleased)
 
+- #30: compact flat and grouped active Pandora panel, independent panel-only palette and read-only Info/Main diagnostics; chart/strategy unchanged. #31: first normalized smoke audit, structural/budget/invalid-context rejection diagnosis and research next steps; native visual and operational gates remain pending.
+
 - Native compiler cleanup: explicitly zero-initialize the planning context before conditional population; use 1.030 for compiler metadata only, preserving project/research version 0.3.0.
 
 - #22–#24: independent planning policy, immutable normalized budget and initial risk, schema-6 compatibility, deterministic bounded structural scenarios and live-exposure revalidation with existing monetary closure.

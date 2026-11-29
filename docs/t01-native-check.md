@@ -70,3 +70,9 @@ Separate required technical verification: legacy exact deal/request/SL traces fo
 ### Compiler-warning checkpoint
 
 Owner reports both EAs compile and the cumulative runner passes 144/144 at 94f01a0; main EA screenshot shows 0 errors and 7 warnings (six possibly uninitialized context uses and one Market version warning). Explicit initialization and metadata cleanup are source changes only until recompiled. The project semantic version remains 0.3.0; both EA #property version values use 1.030 solely to satisfy MetaEditor's Market metadata constraint (major >= 1). Research RUN and dashboard retain 0.3.0. No Market publication or release is implied. Recompile both EAs and rerun the same 144-check runner before the two smoke backtests. No changes to trading logic, inputs, test scenarios or schemas.
+
+## Follow-up checkpoint — #30 / #31
+
+Pull the current integration branch, compile both EAs and run the same 144-check runner. The prior 2% smoke pair is received and audited in validation.md. Inspect Demo/visual Tester: flat compact panel, accumulation/protection/closing/recovery overview, Info/Main toggle, stale/unknown risk, drag/minimize/restore, chart timeframe and a chart approximately 490px tall. The panel palette is distinct from chart styling; original overlays unchanged. For visual parity compare exact trade/request/deal traces, not only ending balance. No new strategy input. Smaller charts may still require a larger chart area or minimize; verify native layout rather than infer it from source.
+
+Next quantitative work: matched LEGACY_PLAN control and normalized 4% on both profiles, then complete the remaining Q34 matrix (1/8% as well). All nonplanning settings remain fixed; collect tester equity drawdown reports. These are exploratory comparisons, not approved winning presets. The existing two 2% exports need not be repeated solely for analysis, but matched parity at the current revision remains required.
