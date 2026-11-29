@@ -27,8 +27,6 @@ input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
 input double Profit_Lock_Percent=50.0;
 input VG_PLANNING_POLICY Planning_Policy=LEGACY_PLAN;
 input double Grid_Risk_Percent=2.0;
-input VG_GEOMETRY_RULE Geometry_Selection_Rule=SPACING_FIRST;
-input bool Prefer_Multi_Entry=true;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -66,8 +64,9 @@ int OnInit()
    g_config.profit_lock_percent=Profit_Lock_Percent;
    g_config.planning_policy=Planning_Policy;
    g_config.grid_risk_percent=Grid_Risk_Percent;
-   g_config.geometry_rule=Geometry_Selection_Rule;
-   g_config.prefer_multi_entry=Prefer_Multi_Entry;
+   // Fixed operational hypothesis; alternative rules remain research-only.
+   g_config.geometry_rule=COVERAGE_FIRST;
+   g_config.prefer_multi_entry=true;
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
