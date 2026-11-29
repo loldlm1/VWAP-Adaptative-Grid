@@ -74,7 +74,7 @@
 - **Recovery Burden Ratio (RBR):** Favorable price distance to net break-even divided by remaining adverse distance to invalidation, measured from a modeled executable closing quote; a geometric recovery diagnostic, not a probability.
 - **Planning counterfactual:** The candidate selection under a different risk budget or planning policy at the same observed opportunity, without assuming a subsequent execution path.
 - **Actual-exposure risk:** Projected net loss at frozen invalidation using only reconciled actual positions and ledger, excluding hypothetical future additions.
-- **Initial planned risk:** Frozen projected loss of the selected plan at initiation, based on original contiguous preflight for LEGACY_PLAN or the complete scenario envelope for RISK_NORMALIZED; distinct from later remaining-plan loss.
+- **Initial planned risk:** Frozen projected loss of the selected plan at initiation, based on original contiguous preflight for LEGACY_PLAN or the complete scenario envelope for RISK_NORMALIZED and RECOVERY_EFFICIENT; distinct from later remaining-plan loss.
 - **Planned Risk Multiple:** Realized net basket result divided by its valid positive initial planned risk, with the denominator definition identified.
 - **Budget Risk Multiple:** Realized net basket result divided by its valid positive frozen effective normalized risk budget; unavailable for legacy baskets.
 
