@@ -781,6 +781,48 @@ void FrozenGeometryScenarios()
    Check(!VGValidateBasketRecord(migrated),"Original policy rejects sparse persisted geometry");
   }
 
+// --- Geometry feasibility and recovery metrics ---
+void GeometryFeasibilityScenarios()
+  {
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100.0; c.tick.bid=99.0; c.free_margin=1000.0; c.ledger_known=true;
+   c.fixed_max=2; c.recovery_offset=2; c.tick_size=1.0; c.geometry_sigma=5.0;
+   VGConfig cfg; ZeroMemory(cfg); cfg.max_levels=2; cfg.fixed_tp_max=2;
+   cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGPivotLadder ladder; VGClearLadder(ladder); ladder.count=7;
+   for(int i=0;i<7;i++) ladder.prices[i]=60.0+10.0*i;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=4; signal.pivot=100.0;
+   VGPlan p; VGPlanResult result;
+   Check(VGBuildGeometry(ladder,signal,cfg,5,p) &&
+         VGEvaluatePlan(market,c,p,1,50.0,true,result) &&
+         result.complete && result.expected==2 && result.visited==2 && MathAbs(result.loss-40.0)<1e-8,
+         "Sparse P1 P3 envelope values only selected fill paths at real P4 invalidation");
+   Check(result.geometry_metrics_complete && MathAbs(result.rbr-11.0/9.0)<1e-8 &&
+         MathAbs(result.nrd-2.2)<1e-8 && result.coverage==20.0 && result.nsc==4.0 &&
+         MathAbs(result.ase-1.3862943611198906)<1e-8 && MathAbs(result.peak_lots-0.02)<1e-8,
+         "Sparse recovery and spacing metrics use executable quote, real boundary and frozen sigma");
+   Check(!VGEvaluatePlan(market,c,p,1,39.0,true,result),"Sparse candidate cannot exceed frozen budget");
+   Check(VGBuildGeometry(ladder,signal,cfg,1,p) && VGEvaluatePlan(market,c,p,1,50.0,true,result) &&
+         result.geometry_metrics_complete && result.nsc==0.0 && result.ase==EMPTY_VALUE,
+         "Single entry is comparable without an invented ASE");
+   VGPlanResult candidates[VG_MAX_GEOMETRIES]; int depth;
+   const int count=VGEvaluateGeometries(market,c,ladder,signal,cfg,100.0,candidates,depth);
+   Check(count==4 && depth==4,"Two selected entries can span four structural levels");
+   c.geometry_sigma=0.0;
+   Check(VGEvaluatePlan(market,c,p,1,50.0,true,result) && !result.geometry_metrics_complete,
+         "Financial feasibility remains distinct from unavailable geometry diagnostics");
+   c.geometry_sigma=5.0; VGBuildGeometry(ladder,signal,cfg,5,p);
+   c.live_count=1; c.executed=1; c.live[0].price=100.0; c.live[0].volume=0.01;
+   c.tick.ask=80.0; c.tick.bid=79.0; c.account_volume=0.01;
+   Check(!VGEvaluatePlan(market,c,p,2,50.0,false,result),
+         "Excluded structural index cannot be revalidated as an addition");
+   Check(VGEvaluatePlan(market,c,p,3,50.0,false,result) && result.expected==1 &&
+         MathAbs(result.loss-40.0)<1e-8,
+         "Remaining sparse geometry revalidates actual exposure without excluded fills");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
@@ -809,6 +851,7 @@ int VGRunFoundationTests()
          "Shortfall cannot invent missing protection or become negative");
    ResearchScenarios();
    FrozenGeometryScenarios();
+   GeometryFeasibilityScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
