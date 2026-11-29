@@ -85,7 +85,7 @@
 - **Planned entry count:** Number of entry pivots selected for a basket, including the initial entry; distinct from structural depth and executed level count.
 - **Structural coverage:** Adverse price distance from the initial entry pivot to the deepest selected entry pivot.
 - **Volatility-normalized spacing:** Price distance between selected entry pivots relative to an observable volatility scale.
-- **Recovery-efficient planning:** Selection of a feasible grid geometry based on recovery efficiency and its trade-offs with risk, coverage and accumulation capacity; the final selection rule is not yet settled.
+- **Recovery-efficient planning:** Selection of a feasible grid geometry based on recovery efficiency and its trade-offs with risk, coverage and accumulation capacity; the selection hypothesis is identified by the configured geometry-selection rule.
 
 - **Normalized Recovery Distance (NRD):** Favorable price distance from a modeled executable closing quote to net break-even, divided by an observable volatility scale; a geometric diagnostic, not a recovery probability.
 - **Normalized Structural Coverage (NSC):** Structural coverage divided by the same observable volatility scale; distinct from normalized distance to invalidation.
@@ -93,3 +93,7 @@
 
 - **Adaptive Spacing Error (ASE):** Greatest absolute logarithmic deviation of adjacent selected-entry spacing from the reference volatility scale; undefined for a single-entry geometry.
 - **Single-entry fallback:** A feasible geometry containing only the initial entry, available when no feasible accumulation geometry exists under the experimental multi-entry preference.
+
+- **Requested planning policy:** Policy selected in the EA configuration for a new basket.
+- **Effective planning policy:** Policy actually used to choose the frozen plan, which may differ from the requested policy when the volatility fallback is used.
+- **Volatility readiness:** Availability of sufficient valid, synchronized observations and a usable volatility scale within the current Micro VWAP anchor for geometry selection.
