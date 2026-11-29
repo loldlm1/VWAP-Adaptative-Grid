@@ -2,6 +2,8 @@
 #define VWAP_GRID_PLANNING_MQH
 #include "BasketMath.mqh"
 
+#define VG_MAX_GEOMETRIES 64
+
 double VGRiskMultiple(const double realized,const double denominator)
   {
    if(!VGValidNumber(realized) || !VGValidNumber(denominator) || denominator<=0.0) return EMPTY_VALUE;
@@ -18,6 +20,7 @@ struct VGPlanningContext
    double base,minimum,maximum,step,cost,ledger,free_margin,account_volume,volume_limit,tick_size;
    int executed,live_count,fixed_max,recovery_offset;
    bool costs_known,ledger_known;
+   double geometry_sigma; // Frozen unscaled planning observation; unused by legacy controls.
    VGExposure live[VG_MAX_MEMBERS];
   };
 
@@ -28,6 +31,9 @@ struct VGPlanResult
    int expected,visited,valued,rbr_count;
    double next_volume,loss,margin,peak_lots,rbr;
    bool complete;
+   int nrd_count;
+   double nrd,coverage,nsc,ase;
+   bool geometry_metrics_complete;
    string reason;
   };
 
@@ -90,7 +96,7 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
 
 // RBR is observational only. Use a bounded favorable BE bracket and
 // verify the neighboring tick; unavailable projection is explicitly NA.
-double VGScenarioRBR(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPlan &plan,
+double VGScenarioRecoveryDistance(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPlan &plan,
                      const VGScenario &s,const double q)
   {
    const int dir=(int)plan.direction;
@@ -120,7 +126,16 @@ double VGScenarioRBR(CVGPlanningMarket &market,const VGPlanningContext &c,const 
    double previous;
    if(hi-lo>1.0 || !VGPlanningNet(market,c,plan.direction,s,dir*hi*c.tick_size,net) || net<0.0 ||
       !VGPlanningNet(market,c,plan.direction,s,dir*(hi-1.0)*c.tick_size,previous) || previous>=0.0) return EMPTY_VALUE;
-   return MathMax(0.0,(hi*c.tick_size-dir*q)/den);
+   return MathMax(0.0,hi*c.tick_size-dir*q);
+  }
+
+double VGScenarioRBR(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPlan &plan,
+                     const VGScenario &s,const double q)
+  {
+   const double distance=VGScenarioRecoveryDistance(market,c,plan,s,q);
+   const double den=(int)plan.direction*(q-VGInvalidation(plan));
+   if(!VGValidNumber(distance) || !VGValidNumber(den) || den<=0.0) return EMPTY_VALUE;
+   return distance/den;
   }
 
 bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPlan &plan,
@@ -189,13 +204,24 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
    if(diagnostic)
      {
       const double q=(plan.direction==VG_BUY ? tick.bid : tick.ask);
-      const double r=VGScenarioRBR(market,c,plan,s,q);
-      if(VGValidNumber(r)) { out.rbr_count++; out.rbr=MathMax(out.rbr,r); }
+      const double distance=VGScenarioRecoveryDistance(market,c,plan,s,q);
+      const double den=(int)plan.direction*(q-invalid);
+      if(VGValidNumber(distance) && VGValidNumber(den) && den>0.0)
+        {
+         const double r=distance/den;
+         if(VGValidNumber(r)) { out.rbr_count++; out.rbr=MathMax(out.rbr,r); }
+         if(VGValidNumber(c.geometry_sigma) && c.geometry_sigma>0.0)
+           {
+            const double n=distance/c.geometry_sigma;
+            if(VGValidNumber(n)) { out.nrd_count++; out.nrd=MathMax(out.nrd,n); }
+           }
+        }
      }
    // Each prefix is a possible stopping exposure. Extend it only with
    // higher indices; skipped levels never enter the scenario ledger.
    for(int next=level+1;next<=plan.depth;next++)
      {
+      if(!VGLevelSelected(plan,next)) continue;
       VGScenario child=s;
       if(!VGPlanningNode(market,c,plan,next,plan.ladder.prices[VGLevelIndex(plan,next)],
                          budget,current_net,diagnostic,child,out)) return false;
@@ -206,8 +232,8 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
 bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPlan &plan,
                     const int first_level,const double budget,const bool diagnostic,VGPlanResult &out)
   {
-   ZeroMemory(out); out.plan=plan; out.rbr=0.0;
-   if(plan.depth<1 || plan.depth>7 || first_level<1 || first_level>plan.depth ||
+   ZeroMemory(out); out.plan=plan; out.rbr=0.0; out.coverage=EMPTY_VALUE; out.nsc=EMPTY_VALUE; out.ase=EMPTY_VALUE;
+   if(!VGValidGeometry(plan) || plan.depth>7 || !VGLevelSelected(plan,first_level) ||
       plan.ladder.count<2 || plan.ladder.count>VG_MAX_PIVOTS ||
       (plan.direction!=VG_BUY && plan.direction!=VG_SELL) ||
       plan.invalidation_index<0 || plan.invalidation_index>=plan.ladder.count ||
@@ -215,7 +241,9 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
       VGLevelIndex(plan,plan.depth)<0 || VGLevelIndex(plan,plan.depth)>=plan.ladder.count ||
       (int)plan.direction*(VGLevelIndex(plan,plan.depth)-plan.invalidation_index)<=0)
       return VGPlanningFail(out,VG_PLAN_INVALID,"INVALID_PLAN");
-   out.expected=1<<(plan.depth-first_level);
+   int remaining=0;
+   for(int i=first_level+1;i<=plan.depth;i++) if(VGLevelSelected(plan,i)) remaining++;
+   out.expected=1<<remaining;
    for(int i=0;i<plan.ladder.count;i++)
       if(!VGValidNumber(plan.ladder.prices[i]) || (i>0 && plan.ladder.prices[i]<=plan.ladder.prices[i-1]))
          return VGPlanningFail(out,VG_PLAN_INVALID,"INVALID_LADDER");
@@ -248,6 +276,32 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
    if(!VGPlanningNode(market,c,plan,first_level,entry,budget,current,diagnostic,root,out)) return false;
    out.complete=(out.visited==out.expected);
    out.status=VG_PLAN_FEASIBLE; out.reason="FEASIBLE";
+   if(diagnostic && plan.selected_mask!=0 && first_level==1)
+     {
+      out.coverage=MathAbs(plan.ladder.prices[VGLevelIndex(plan,plan.depth)]-
+                           plan.ladder.prices[plan.start]);
+      if(VGValidNumber(c.geometry_sigma) && c.geometry_sigma>0.0 && VGValidNumber(out.coverage))
+        {
+         out.nsc=out.coverage/c.geometry_sigma;
+         int previous=1;
+         double ase=0.0;
+         bool spacing_valid=true;
+         for(int i=2;i<=plan.depth;i++)
+           {
+            if(!VGLevelSelected(plan,i)) continue;
+            const double d=MathAbs(plan.ladder.prices[VGLevelIndex(plan,i)]-
+                                   plan.ladder.prices[VGLevelIndex(plan,previous)])/c.geometry_sigma;
+            if(!VGValidNumber(d) || d<=0.0) { spacing_valid=false; break; }
+            const double e=MathAbs(MathLog(d));
+            if(!VGValidNumber(e)) { spacing_valid=false; break; }
+            ase=MathMax(ase,e); previous=i;
+           }
+         if(spacing_valid && VGPlannedCount(plan)>1) out.ase=ase;
+         out.geometry_metrics_complete=out.complete && out.rbr_count==out.expected &&
+            out.nrd_count==out.expected && VGValidNumber(out.rbr) && VGValidNumber(out.nrd) &&
+            VGValidNumber(out.nsc) && VGValidNumber(out.loss) && VGValidNumber(out.peak_lots);
+        }
+     }
    return out.complete;
   }
 
@@ -281,6 +335,148 @@ bool VGSelectRiskPlan(CVGPlanningMarket &market,const VGPlanningContext &c,const
         { selected=results[depth-1]; found=true; }
      }
    return found;
+  }
+
+// Enumerate every admissible mask containing L1. No unobserved market paths
+// are simulated here; each candidate has a complete deterministic envelope.
+int VGEvaluateGeometries(CVGPlanningMarket &market,const VGPlanningContext &c,
+                        const VGPivotLadder &ladder,const VGEntrySignal &signal,
+                        const VGConfig &config,const double budget,
+                        VGPlanResult &results[],int &structural_max)
+  {
+   structural_max=0;
+   if(ArraySize(results)<VG_MAX_GEOMETRIES) return 0;
+   for(int i=0;i<ArraySize(results);i++) ZeroMemory(results[i]);
+   int count=0;
+   if(ladder.count<2 || ladder.count>VG_MAX_PIVOTS || signal.pivot_index<0 ||
+      signal.pivot_index>=ladder.count || config.invalidation_offset<1 ||
+      (signal.direction!=VG_BUY && signal.direction!=VG_SELL)) return 0;
+   const int adverse=(signal.direction==VG_BUY ? signal.pivot_index : ladder.count-1-signal.pivot_index);
+   const int favorable=ladder.count-1-adverse;
+   const int depth=adverse-config.invalidation_offset+1;
+   if(depth<1 || depth>7 || favorable<1) return 0;
+   for(int mask=1;mask<(1<<depth);mask+=2)
+     {
+      VGPlan plan;
+      if(!VGBuildGeometry(ladder,signal,config,mask,plan)) continue;
+      structural_max=(int)MathMax(structural_max,plan.depth);
+      if(count>=ArraySize(results)) return 0; // Unreachable under real-ladder bound.
+      VGEvaluatePlan(market,c,plan,1,budget,true,results[count]);
+      count++;
+     }
+   return count;
+  }
+
+bool VGGeometryFinanciallyFeasible(const VGPlanResult &r)
+  {
+   return r.status==VG_PLAN_FEASIBLE && r.complete && VGValidGeometry(r.plan);
+  }
+
+bool VGGeometryComparable(const VGPlanResult &r,const bool spacing)
+  {
+   return VGGeometryFinanciallyFeasible(r) && r.geometry_metrics_complete &&
+          VGValidNumber(r.rbr) && VGValidNumber(r.nrd) && VGValidNumber(r.loss) &&
+          VGValidNumber(r.peak_lots) && VGValidNumber(r.coverage) &&
+          (!spacing || (VGPlannedCount(r.plan)>1 && VGValidNumber(r.ase)));
+  }
+
+bool VGGeometryDominates(const VGPlanResult &a,const VGPlanResult &b,const bool spacing)
+  {
+   const int ac=VGPlannedCount(a.plan),bc=VGPlannedCount(b.plan);
+   if(a.loss>b.loss || a.rbr>b.rbr || a.nrd>b.nrd || a.peak_lots>b.peak_lots ||
+      a.coverage<b.coverage || ac<bc || (spacing && a.ase>b.ase)) return false;
+   return a.loss<b.loss || a.rbr<b.rbr || a.nrd<b.nrd || a.peak_lots<b.peak_lots ||
+          a.coverage>b.coverage || ac>bc || (spacing && a.ase<b.ase);
+  }
+
+// Final canonical tie: compare selected original structural indices, not masks.
+bool VGGeometryIndexBefore(const VGPlan &a,const VGPlan &b)
+  {
+   int ia=1,ib=1;
+   while(true)
+     {
+      while(ia<=a.depth && !VGLevelSelected(a,ia)) ia++;
+      while(ib<=b.depth && !VGLevelSelected(b,ib)) ib++;
+      if(ia>a.depth || ib>b.depth) return ia>a.depth && ib<=b.depth;
+      if(ia!=ib) return ia<ib;
+      ia++; ib++;
+     }
+  }
+
+bool VGGeometryBetter(const VGPlanResult &a,const VGPlanResult &b,const VG_GEOMETRY_RULE rule)
+  {
+   if(rule==SPACING_FIRST && a.ase!=b.ase) return a.ase<b.ase;
+   if(rule==COVERAGE_FIRST && a.coverage!=b.coverage) return a.coverage>b.coverage;
+   if(a.nrd!=b.nrd) return a.nrd<b.nrd;
+   if(rule==RECOVERY_FIRST && a.rbr!=b.rbr) return a.rbr<b.rbr;
+   if(a.loss!=b.loss) return a.loss<b.loss;
+   if(rule!=RECOVERY_FIRST && a.rbr!=b.rbr) return a.rbr<b.rbr;
+   if(a.peak_lots!=b.peak_lots) return a.peak_lots<b.peak_lots;
+   if(a.coverage!=b.coverage) return a.coverage>b.coverage;
+   const int ac=VGPlannedCount(a.plan),bc=VGPlannedCount(b.plan);
+   if(ac!=bc) return ac>bc;
+   return VGGeometryIndexBefore(a.plan,b.plan);
+  }
+
+// pool=0 all, 1 singleton, 2 multi-entry. The spacing frontier is only defined for pool 2.
+bool VGGeometryInPool(const VGPlanResult &r,const int pool,const bool spacing)
+  {
+   const int n=VGPlannedCount(r.plan);
+   return VGGeometryComparable(r,spacing) && (pool==0 || (pool==1 ? n==1 : n>1));
+  }
+
+bool VGGeometryOnFrontier(const VGPlanResult &all[],const int count,const int index,
+                          const int pool,const bool spacing)
+  {
+   if(count<0 || count>ArraySize(all) || index<0 || index>=count ||
+      !VGGeometryInPool(all[index],pool,spacing)) return false;
+   for(int i=0;i<count;i++)
+      if(i!=index && VGGeometryInPool(all[i],pool,spacing) &&
+         VGGeometryDominates(all[i],all[index],spacing)) return false;
+   return true;
+  }
+
+int VGGeometryPoolWinner(const VGPlanResult &all[],const int count,const int pool,
+                         const VG_GEOMETRY_RULE rule)
+  {
+   int best=-1;
+   const bool spacing=(rule==SPACING_FIRST);
+   for(int i=0;i<count;i++)
+      if(VGGeometryOnFrontier(all,count,i,pool,spacing) &&
+         (best<0 || VGGeometryBetter(all[i],all[best],rule))) best=i;
+   return best;
+  }
+
+int VGSelectGeometry(const VGPlanResult &all[],const int count,const VG_GEOMETRY_RULE rule,
+                      const bool prefer_multi,bool &fallback)
+  {
+   fallback=false;
+   if(count<0 || count>ArraySize(all) || rule<RECOVERY_FIRST || rule>COVERAGE_FIRST) return -1;
+   bool feasible=false,multi_feasible=false;
+   for(int i=0;i<count;i++)
+      if(VGGeometryFinanciallyFeasible(all[i]))
+        {
+         feasible=true;
+         if(VGPlannedCount(all[i].plan)>1) multi_feasible=true;
+        }
+   if(!feasible) return -1;
+   int chosen=-1;
+   if(prefer_multi)
+     {
+      if(multi_feasible) chosen=VGGeometryPoolWinner(all,count,2,rule);
+      else chosen=VGGeometryPoolWinner(all,count,1,rule==SPACING_FIRST ? RECOVERY_FIRST : rule);
+     }
+   else if(rule==SPACING_FIRST)
+     {
+      const int single=VGGeometryPoolWinner(all,count,1,RECOVERY_FIRST);
+      const int multi=VGGeometryPoolWinner(all,count,2,SPACING_FIRST);
+      if(single<0) chosen=multi;
+      else if(multi<0) chosen=single;
+      else chosen=VGGeometryBetter(all[multi],all[single],RECOVERY_FIRST) ? multi : single;
+     }
+   else chosen=VGGeometryPoolWinner(all,count,0,rule);
+   fallback=(chosen<0);
+   return chosen;
   }
 
 #endif

@@ -80,3 +80,28 @@ Next quantitative work: matched LEGACY_PLAN control and normalized 4% on both pr
 ## Current experimental baseline v0.3.0
 
 Use git switch main and git pull --ff-only origin main. Both EAs use compiler metadata 1.030 and semantic 0.3.0. Owner reported the 144-check runner passing and corrected main EA working; all ten Q34 exploratory runs audited. No need to repeat the matrix solely for closeout. Qualify further changes with the single cumulative runner and outstanding native gates in validation.md. No selected winning preset or live authorization.
+
+## v0.4.0 single-batch native checkpoint — PR #41
+
+Sync the draft integration branch, not main, and preserve the folder structure:
+
+    git fetch origin
+    git switch implement/recovery-efficient-grid-planning
+    git pull --ff-only origin implement/recovery-efficient-grid-planning
+    git log -1 --oneline
+
+Compile the production EA and the existing VWAPGrid_Foundation_Test.mq5. Its sole test include is FoundationTests.mqh; do not compile or attach the include independently. Attach/run the test EA once and copy the exact compiler diagnostics and cumulative Journal summary. Expected source check count at this integration checkpoint: 177; no native run yet observed. A failure blocks native qualification and must be investigated, not waived by the expected count. Keep tests in Demo/Tester, never send real orders.
+
+After a clean compile/runner, perform a small matched real-tick smoke matrix before expensive development runs: both existing controls and RECOVERY_EFFICIENT (all three rules and preference variants as required), verify unchanged control behavior, sparse geometry, fallback, actual fills and risk/protection. Exercise visual/debug off and on, both exit policies, TF changes, optimization and migration/recovery cases from the Story; measure runtime with identical settings. Record native migration fixtures separately from struct-level vectors. Inspect active/flat/fallback/recovery Info/Main, move/minimize and price lines. Verify schema-4 export, actual ledger, frozen budget/geometry and no excluded fills. Reuse compatible native evidence; do not require separate chart attachment per module. Exact operational and independent-review gates remain pending.
+
+## Q53–Q57 development handoff — #42 (pre-contraction)
+
+The owner reported successful compilation of both EA entrypoints and 177/177 native checks with no failures at the db3d381 checkpoint. Sixteen short smoke exports have now been reviewed. No additional compilation or test attachment is needed solely for this documentation amendment: EA source is unchanged.
+
+Use the six-run matrix in [validation.md](validation.md#q53q57-amendment--reduced-development-protocol-4244) on the existing compiled code. XAUUSD, Every tick based on real ticks, Jan 1 to Jun 1 2026 (end exclusive), fixed settings as in the smoke profile, ADAPTIVE / 50%, normalized 2%, Research_Debug=true, visual mode off. For RECOVERY_EFFICIENT only, explicitly set COVERAGE_FIRST and Prefer_Multi_Entry=true (the current public default is still SPACING_FIRST). Save both the native HTML/report and corresponding schema-4 CSV for each run; the report is required for actual equity relative drawdown. Upload privately. Do not use the forward or holdout periods yet. The two public inputs remain present until the development gate is evaluated; after a supported contraction, one native compile/runner checkpoint and matched behavioral parity under #44 will be required.
+
+## Consolidated interface — final affected native checkpoint (#44)
+
+Use the same draft integration branch, now containing the code contraction at 639b31c4978fe38cfb7184e418004ebe5940d5fe. Compile VWAP_Adaptive_Grid.mq5 and VWAPGrid_Foundation_Test.mq5 and run the latter once. Expected 177/177, failures=0; the test include has not changed. Confirm public inputs total 21, with no Geometry_Selection_Rule or Prefer_Multi_Entry. Choose RECOVERY_EFFICIENT and use exactly the prior Scalper and Intraday four-session smoke settings (March 2–5, 2026; ADAPTIVE 50%, normalized 2%, real ticks, Research_Debug=true). One short run per profile suffices for the affected selector parity check against the archived explicit COVERAGE_FIRST/true exports. Preserve exact same tester dates/history/settings; report any differences. Submit the two matching CSVs and compile/runner result privately. No need to repeat the five-month economic runs for this behavior-preserving contraction. Other #39/#40 gates remain separately tracked; do not claim them passed. Owner already authorized squash merge once the experimental closeout requirements are met.
+
+**Closeout amendment (2026-11-29):** owner explicitly directed experimental squash merge and Story/ticket acceptance without waiting for this final native checkpoint. This checklist remains the deferred verification contract, not completed evidence. The pre-contraction owner-reported 177/177 remains the last observed native result. Reuse the two short matched profile runs and single runner for subsequent affected QA when available; no five-month rerun solely for interface parity.

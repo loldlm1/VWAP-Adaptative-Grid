@@ -2,7 +2,7 @@
 #define VWAP_GRID_BASKET_PLAN_MQH
 #include "Signals.mqh"
 
-struct VGPlan
+struct VGPlanV6
   {
    VGPivotLadder ladder;
    VG_DIRECTION direction;
@@ -11,10 +11,71 @@ struct VGPlan
    int invalidation_index;
   };
 
+struct VGPlan
+  {
+   VGPivotLadder ladder;
+   VG_DIRECTION direction;
+   int start;
+   int depth;
+   int invalidation_index;
+   int selected_mask; // Zero encodes the original contiguous geometry.
+  };
+
 int VGLevelIndex(const VGPlan &plan,const int level)
   {
    if(level<1 || level>plan.depth) return -1;
    return plan.start-(int)plan.direction*(level-1);
+  }
+
+// Historical serialized plan helpers. Do not add fields to VGPlanV6.
+int VGLevelIndex(const VGPlanV6 &plan,const int level)
+  {
+   if(level<1 || level>plan.depth) return -1;
+   return plan.start-(int)plan.direction*(level-1);
+  }
+
+double VGInvalidation(const VGPlanV6 &plan)
+  {
+   return plan.ladder.prices[plan.invalidation_index];
+  }
+
+int VGPlanMask(const VGPlan &plan)
+  {
+   if(plan.depth<1 || plan.depth>VG_MAX_PIVOTS) return 0;
+   return plan.selected_mask==0 ? (1<<plan.depth)-1 : plan.selected_mask;
+  }
+
+bool VGLevelSelected(const VGPlan &plan,const int level)
+  {
+   return level>=1 && level<=plan.depth && level<=VG_MAX_PIVOTS &&
+          (VGPlanMask(plan)&(1<<(level-1)))!=0;
+  }
+
+int VGPlannedCount(const VGPlan &plan)
+  {
+   int count=0;
+   for(int level=1;level<=plan.depth && level<=VG_MAX_PIVOTS;level++)
+      if(VGLevelSelected(plan,level)) count++;
+   return count;
+  }
+
+bool VGValidGeometry(const VGPlan &plan)
+  {
+   if(plan.depth<1 || plan.depth>VG_MAX_PIVOTS || plan.selected_mask<0) return false;
+   const int mask=VGPlanMask(plan);
+   return (mask&1)!=0 && (mask&(1<<(plan.depth-1)))!=0 &&
+          (mask&~((1<<plan.depth)-1))==0;
+  }
+
+void VGUpgradePlan(const VGPlanV6 &old,VGPlan &out)
+  {
+   ZeroMemory(out);
+   out.ladder=old.ladder;
+   out.direction=old.direction;
+   out.start=old.start;
+   out.depth=old.depth;
+   out.invalidation_index=old.invalidation_index;
+   // Zero is the exact contiguous representation; no historical sparse entries.
   }
 
 int VGRecoveryIndex(const VGPlan &plan,const int level,const int offset)
@@ -54,6 +115,34 @@ bool VGBuildPlan(const VGPivotLadder &ladder,const VGEntrySignal &signal,
      }
    out.depth=0;
    return false;
+  }
+
+// Build one explicitly selected geometry; the existing contiguous builder is unchanged.
+bool VGBuildGeometry(const VGPivotLadder &ladder,const VGEntrySignal &signal,
+                     const VGConfig &config,const int mask,VGPlan &out)
+  {
+   ZeroMemory(out);
+   if(mask<=0 || (mask&1)==0 || (mask&~((1<<VG_MAX_PIVOTS)-1))!=0 ||
+      ladder.count<2 || ladder.count>VG_MAX_PIVOTS ||
+      signal.pivot_index<0 || signal.pivot_index>=ladder.count ||
+      (signal.direction!=VG_BUY && signal.direction!=VG_SELL) ||
+      signal.pivot!=ladder.prices[signal.pivot_index] ||
+      config.invalidation_offset<1 || config.max_levels<1) return false;
+   int depth=0,count=0;
+   for(int i=0;i<VG_MAX_PIVOTS;i++)
+      if((mask&(1<<i))!=0) { depth=i+1; count++; }
+   const int dir=(int)signal.direction;
+   const int adverse=(dir>0 ? signal.pivot_index : ladder.count-1-signal.pivot_index);
+   const int favorable=ladder.count-1-adverse;
+   if(count>config.max_levels || depth-1>adverse-config.invalidation_offset ||
+      favorable<1 || (count>config.fixed_tp_max && favorable<2)) return false;
+   out.ladder=ladder; out.direction=signal.direction; out.start=signal.pivot_index;
+   out.depth=depth; out.selected_mask=mask;
+   out.invalidation_index=out.start-dir*(depth-1+config.invalidation_offset);
+   for(int level=2;level<=depth;level++)
+      if(VGLevelSelected(out,level) && VGRecoveryIndex(out,level,config.recovery_offset)<0)
+         return false;
+   return VGValidGeometry(out);
   }
 
 double VGInvalidation(const VGPlan &plan)
@@ -102,6 +191,7 @@ int VGSelectCrossedAddition(const VGPlan &plan,const int deepest,
    double price=0.0;
    for(int level=deepest+1;level<=plan.depth;level++)
      {
+      if(!VGLevelSelected(plan,level)) continue;
       const int index=VGLevelIndex(plan,level);
       if(index<0 || index>=plan.ladder.count) continue;
       const double p=plan.ladder.prices[index];

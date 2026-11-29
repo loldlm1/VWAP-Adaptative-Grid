@@ -5,6 +5,7 @@
 
 #define VG_VISUAL_SEGMENTS 360
 #define VG_FREEZE_BOXES 64
+#define VG_PANEL_MAX_ROWS 36
 
 const color VG_BACKGROUND=C'44,45,50';
 const color VG_PANEL=C'31,33,38';
@@ -279,6 +280,9 @@ private:
 
    string PlanningName(const VGBasketView &basket)
      {
+      if(basket.planning_policy==RECOVERY_EFFICIENT) return "RECOVERY EFFICIENT";
+      if(basket.requested_policy==RECOVERY_EFFICIENT && basket.planning_policy==RISK_NORMALIZED)
+         return "NORMALIZED (fallback)";
       return basket.planning_policy==RISK_NORMALIZED ?
          "NORMALIZED / "+DoubleToString(basket.risk_percent,2)+"%" : "LEGACY";
      }
@@ -291,6 +295,50 @@ private:
       return basket.active ?
          (basket.structural_max>0 ? IntegerToString(basket.structural_max) : "n/a")+" / "+
          IntegerToString(basket.plan.depth)+" / "+IntegerToString(basket.executed) : "n/a";
+     }
+
+   string GeometryText(const VGBasketView &basket)
+     {
+      if(!basket.active) return "n/a";
+      string text="";
+      for(int level=1;level<=basket.plan.depth;level++)
+        {
+         const int bit=1<<(level-1);
+         string state="P";
+         if(!VGLevelSelected(basket.plan,level)) state="X";
+         else if((basket.filled_mask&bit)!=0) state="F";
+         else if(level<basket.deepest) state="R";
+         else if((basket.missed_mask&bit)!=0) state="M";
+         text+=(text=="" ? "" : " ")+IntegerToString(level)+state;
+        }
+      return text;
+     }
+
+   void GeometryRows(VGPanelRow &rows[],int &n,const VGBasketView &basket,
+                     const VGVWAPSnapshot &micro)
+     {
+      if(basket.requested_policy!=RECOVERY_EFFICIENT) return;
+      string rule=(basket.geometry_rule==RECOVERY_FIRST ? "RECOVERY FIRST" :
+                   (basket.geometry_rule==COVERAGE_FIRST ? "COVERAGE FIRST" : "SPACING FIRST"));
+      AddRow(rows,n,"Rule / multi",rule+" / "+(basket.prefer_multi_entry ? "YES" : "NO"));
+      if(!basket.active)
+        {
+         const double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
+         const bool ready=micro.valid && micro.observations>=10 && VGValidNumber(tick) &&
+                          tick>0.0 && VGValidNumber(micro.sigma) && micro.sigma>=tick;
+         AddRow(rows,n,"Volatility",ready ? "READY" : "WARMUP",ready ? VG_UI_POSITIVE : VG_UI_WARNING);
+         return;
+        }
+      string vol=(basket.volatility_ready ? "READY" : "WARMUP");
+      if(basket.geometry_fallback==VG_GEOMETRY_VOLATILITY) vol="FALLBACK: VOLATILITY";
+      else if(basket.geometry_fallback==VG_GEOMETRY_METRICS) vol="FALLBACK: METRICS";
+      AddRow(rows,n,"Volatility / plan",vol,basket.geometry_fallback==VG_GEOMETRY_NONE ? VG_UI_VALUE : VG_UI_WARNING);
+      AddRow(rows,n,"Geometry F/P/X/R/M",GeometryText(basket));
+      AddRow(rows,n,"Plan / fills / pressure",IntegerToString(VGPlannedCount(basket.plan))+" / "+
+             IntegerToString(basket.executed)+" / "+IntegerToString(basket.depth));
+      AddRow(rows,n,"Initial risk / sigma",RiskAmount(basket.initial_risk)+" / "+RiskAmount(basket.planning_sigma));
+      AddRow(rows,n,"Frozen RBR / NRD",RiskAmount(basket.geometry_rbr)+" / "+RiskAmount(basket.geometry_nrd));
+      AddRow(rows,n,"Frozen NSC / ASE",RiskAmount(basket.geometry_nsc)+" / "+RiskAmount(basket.geometry_ase));
      }
 
    string RemainingText(const VGBasketView &basket)
@@ -314,7 +362,8 @@ private:
      {
       int n=0;
       const bool flat=(basket.phase==VG_FLAT);
-      const bool normalized=(basket.planning_policy==RISK_NORMALIZED);
+      const bool normalized=VGNormalizedPolicy(basket.planning_policy);
+      const bool geometry=(basket.requested_policy==RECOVERY_EFFICIENT);
       const bool adaptive=(basket.exit_policy==ADAPTIVE);
       const string account=m_tester ? "TESTER" :
          (AccountInfoInteger(ACCOUNT_TRADE_MODE)==ACCOUNT_TRADE_MODE_DEMO ? "DEMO" : "REAL");
@@ -336,9 +385,10 @@ private:
                 basket.cost_known ? VG_UI_LABEL : VG_UI_WARNING);
          Section(rows,n,"PLAN / VALUATION");
          AddRow(rows,n,"Policy",PlanningName(basket));
+         GeometryRows(rows,n,basket,micro);
          if(!flat && basket.active)
            {
-            AddRow(rows,n,"Max / plan / fills",DepthText(basket));
+            if(!geometry) AddRow(rows,n,"Max / plan / fills",DepthText(basket));
             AddRow(rows,n,"Reached / deepest",IntegerToString(basket.depth)+" / "+IntegerToString(basket.deepest));
             if(normalized)
               {
@@ -376,6 +426,7 @@ private:
       AddRow(rows,n,"VWAP M / m",vwap);
       Section(rows,n,"PLANNING");
       AddRow(rows,n,"Policy",PlanningName(basket),VG_UI_SECTION);
+      GeometryRows(rows,n,basket,micro);
       if(flat || !basket.active)
         {
          AddRow(rows,n,"Exit policy",ExitName(basket));
@@ -383,7 +434,7 @@ private:
          AddRow(rows,n,"Mode",account+" / HEDGING");
          return n;
         }
-      AddRow(rows,n,"Max / plan / fills",DepthText(basket));
+      if(!geometry) AddRow(rows,n,"Max / plan / fills",DepthText(basket));
       if(normalized)
         {
          AddRow(rows,n,"Budget / live risk",RiskAmount(basket.risk_budget)+" / "+RiskAmount(basket.actual_risk),
@@ -646,7 +697,8 @@ public:
                  {
                   label="L"+IntegerToString(level);
                   const int bit=1<<(level-1);
-                  if((basket.filled_mask&bit)!=0) { label+=" FILLED"; shade=DirectionColor(basket.plan.direction); }
+                  if(!VGLevelSelected(basket.plan,level)) { label+=" EXCLUDED"; shade=VG_MUTED; }
+                  else if((basket.filled_mask&bit)!=0) { label+=" FILLED"; shade=DirectionColor(basket.plan.direction); }
                   else if(level<basket.deepest) { label+=" RETIRED"; shade=VG_MUTED; }
                   else if((basket.missed_mask&bit)!=0 || level<=basket.depth) { label+=" MISSED"; shade=VG_HIGHLIGHT; }
                   else label+=" READY";
@@ -666,7 +718,7 @@ public:
                  Money(adaptive ? basket.protection.group_net : basket.trail_net),minute,VG_ACCENT,3,STYLE_SOLID);
       Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,"INVALID"+estimate+Money(basket.invalidation_net),minute,VG_SELL_COLOR,3,STYLE_SOLID);
 
-      VGPanelRow rows[26];
+      VGPanelRow rows[VG_PANEL_MAX_ROWS];
       const int count=BuildPanelRows(rows,macro,micro,basket,direction,regime,regime_name);
       // Fit the normal overview and diagnostics into modest chart heights.
       // At smaller sizes compress row spacing before clamping the panel.
@@ -677,12 +729,12 @@ public:
       Clamp();
       Box("panel",m_x,m_y,350,PanelHeight(),VG_UI_SURFACE);
       Box("header",m_x+1,m_y+1,280,23,VG_UI_HEADER,true);
-      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.3.0",VG_UI_SECTION,10);
+      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.4.0",VG_UI_SECTION,10);
       PanelButton("toggle",324,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {
          DeleteKey("details");
-         for(int i=0;i<26;i++)
+         for(int i=0;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          DeleteKey("status"); DeleteKey("signal");
         }
@@ -690,7 +742,7 @@ public:
         {
          PanelButton("details",283,39,m_details ? "Main" : "Info");
          for(int i=0;i<count;i++) PaintRow(i,rows[i]);
-         for(int i=count;i<26;i++)
+         for(int i=count;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          const bool urgent=basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
          const string status=(basket.risk_overrun ? "RISK OVERRUN - ADDITIONS BLOCKED" :

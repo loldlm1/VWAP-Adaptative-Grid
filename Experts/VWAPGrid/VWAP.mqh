@@ -10,6 +10,7 @@ struct VGWeightedVWAP
    double weight;
    double mean;
    double m2;
+   int observations;
   };
 struct VGVWAPPair
   {
@@ -23,6 +24,7 @@ struct VGVWAPSnapshot
    datetime anchor;
    double value;
    double sigma;
+   int observations;
   };
 
 void VGResetVWAP(VGWeightedVWAP &s,const datetime anchor)
@@ -31,6 +33,7 @@ void VGResetVWAP(VGWeightedVWAP &s,const datetime anchor)
    s.weight=0.0;
    s.mean=0.0;
    s.m2=0.0;
+   s.observations=0;
   }
 
 void VGResetPair(VGVWAPPair &s)
@@ -54,6 +57,7 @@ bool VGAddWeighted(VGWeightedVWAP &s,const datetime anchor,const double price,co
    s.weight=total;
    s.mean=mean;
    s.m2=m2;
+   s.observations++;
    return true;
   }
 
@@ -96,12 +100,22 @@ void VGSnapshot(const VGWeightedVWAP &s,const datetime time,
    out.anchor=VGAnchor(time,period);
    out.value=EMPTY_VALUE;
    out.sigma=EMPTY_VALUE;
+   out.observations=0;
    if(s.anchor!=out.anchor || out.anchor<=0 || s.weight<=0.0) return;
    const double sigma=MathSqrt(MathMax(0.0,s.m2/s.weight));
    if(!VGValidNumber(s.mean) || !VGValidNumber(sigma)) return;
    out.value=s.mean;
    out.sigma=sigma;
+   out.observations=s.observations;
    out.valid=true;
+  }
+
+bool VGVolatilityReady(const VGVWAPSnapshot &micro,const datetime time,
+                       const ENUM_TIMEFRAMES pivot_tf,const double tick_size)
+  {
+   return micro.valid && micro.anchor==VGAnchor(time,pivot_tf) &&
+          micro.observations>=10 && VGValidNumber(tick_size) && tick_size>0.0 &&
+          VGValidNumber(micro.sigma) && micro.sigma>=tick_size;
   }
 
 #endif

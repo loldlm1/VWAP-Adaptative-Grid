@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
+
+- #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).
+- #34–#36: frozen real-pivot selection masks and original-index pressure, schema-7 state with exact historical layouts, complete sparse fill envelopes, normalized recovery/spacing metrics, deterministic Pareto/lexicographic selection, volatility readiness and normalized fallback. Default LEGACY_PLAN and STRUCTURAL retained.
+- #37–#38: schema-4 geometry research and observational alternatives, compact cached Pandora diagnostics, original exit and protection presentation.
+- #39: static integration review and native acceptance checklist; both EAs use compiler metadata 1.040 following the prior compiler-format exception. Native compilation, RED/GREEN, matched control and operational parity, measured runtime and independent review remain pending.
+- #40/#42: reduced development protocol and audited two continuous coverage-first runs against eight historical restarted controls; owner accepts exploratory engineering consolidation despite unmet economic gate. No qualified nomination, OOS qualification, release or adoption.
+- #43/#44: remove the two public selector inputs, set existing COVERAGE_FIRST/true internally for new baskets and keep all internal alternatives, schema 7, schema 4 and the unchanged 177-check suite. Source contraction is statically equivalent to the earlier explicit COVERAGE_FIRST/true configuration. Final native compilation and matched operational parity deferred by explicit owner direction for experimental closeout; not observed passes. Pre-contraction owner-reported 177/177 is retained as historical evidence.
+
+- Experimental closeout: owner expressly authorized squash merge and closure of Story #32 and tickets #33–#40/#42–#44 despite outstanding native, independent review and economic qualification gates. Deferred obligations carry forward in validation.md. No default-policy promotion or release.
+
 ## 0.3.0 — experimental baseline (2026-11-29)
 
 - #30: compact flat and grouped active Pandora panel, independent panel-only palette and read-only Info/Main diagnostics; chart/strategy unchanged. #31: first normalized smoke audit, structural/budget/invalid-context rejection diagnosis and research next steps; native visual and operational gates remain pending.

@@ -1,5 +1,5 @@
-#property version "1.030"
-#property description "VWAP Adaptive Grid v0.3.0 - integration candidate"
+#property version "1.040"
+#property description "VWAP Adaptive Grid v0.4.0 - integration candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
@@ -64,6 +64,9 @@ int OnInit()
    g_config.profit_lock_percent=Profit_Lock_Percent;
    g_config.planning_policy=Planning_Policy;
    g_config.grid_risk_percent=Grid_Risk_Percent;
+   // Fixed operational hypothesis; alternative rules remain research-only.
+   g_config.geometry_rule=COVERAGE_FIRST;
+   g_config.prefer_multi_entry=true;
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
@@ -85,7 +88,7 @@ int OnInit()
    vg_research.Init(Research_Debug,_Symbol,g_config);
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                     (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
-   Print("VWAP Adaptive Grid v0.3.0 integration candidate; native QA pending.");
+   Print("VWAP Adaptive Grid v0.4.0 integration candidate; native QA pending.");
    return INIT_SUCCEEDED;
   }
 
@@ -212,7 +215,12 @@ void OnTick()
    g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,
                       can_start && g_regime.Allowed(macro_direction),signal);
    g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
-   if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder);
+   if(can_start && signal.direction!=VG_NEUTRAL)
+     {
+      VGRegimeDecision context; ZeroMemory(context);
+      if(vg_research.Enabled()) g_regime.Snapshot(signal.direction,context);
+      g_basket.Start(tick,signal,ladder,micro,context);
+     }
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))

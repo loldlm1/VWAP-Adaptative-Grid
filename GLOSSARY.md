@@ -62,10 +62,10 @@
 - **Planning policy:** The basket's rules for selecting its initial structural plan and assessing monetary feasibility, independent of its exit policy.
 - **Risk budget:** Frozen account-currency amount derived from equity at basket initiation and the configured risk percentage, used as a projected-loss ceiling rather than an exposure target.
 - **Effective risk budget:** The smaller of the equity-derived budget and an enabled absolute monetary loss cap, or the equity-derived budget alone when that cap is disabled.
-- **Candidate plan:** A prospective contiguous sequence of real entry levels and its own reserved invalidation, evaluated before selecting the basket's frozen plan.
+- **Candidate plan:** A prospective ordered selection of real entry levels and its own reserved invalidation, evaluated before selecting the basket's frozen plan. Legacy and risk-normalized candidates are contiguous; recovery-efficient candidates may be noncontiguous.
 - **Risk-normalized planning:** Selection of a structurally valid basket plan under a frozen monetary risk budget and execution feasibility constraints.
 - **Maximum feasible depth:** The greatest candidate depth satisfying all required structural, recovery, risk and execution constraints; not the deepest possible ladder or the candidate closest to consuming the budget.
-- **Fill subsequence:** An increasing sequence of potentially executed grid levels starting at L1, which can omit intermediate levels or terminate before the planned depth.
+- **Fill subsequence:** An increasing sequence of potentially executed selected grid levels starting at L1, which can omit intermediate selected levels or terminate before the final planned entry. Deliberately excluded pivots are not eligible fills.
 - **Risk utilization:** Projected basket loss divided by its effective risk budget; a diagnostic measure, not a target to maximize.
 - **Projected risk overrun:** An estimated loss at the frozen invalidation exceeding the effective budget, distinct from an observed net loss reaching the reactive closing threshold.
 - **Scenario envelope:** The worst projected loss and associated feasibility constraints across the modeled fill subsequences of a candidate, including incomplete prefixes; not a statistical confidence interval or guaranteed loss bound.
@@ -74,6 +74,29 @@
 - **Recovery Burden Ratio (RBR):** Favorable price distance to net break-even divided by remaining adverse distance to invalidation, measured from a modeled executable closing quote; a geometric recovery diagnostic, not a probability.
 - **Planning counterfactual:** The candidate selection under a different risk budget or planning policy at the same observed opportunity, without assuming a subsequent execution path.
 - **Actual-exposure risk:** Projected net loss at frozen invalidation using only reconciled actual positions and ledger, excluding hypothetical future additions.
-- **Initial planned risk:** Frozen projected loss of the selected plan at initiation, based on original contiguous preflight for LEGACY_PLAN or the complete scenario envelope for RISK_NORMALIZED; distinct from later remaining-plan loss.
+- **Initial planned risk:** Frozen projected loss of the selected plan at initiation, based on original contiguous preflight for LEGACY_PLAN or the complete scenario envelope for RISK_NORMALIZED and RECOVERY_EFFICIENT; distinct from later remaining-plan loss.
 - **Planned Risk Multiple:** Realized net basket result divided by its valid positive initial planned risk, with the denominator definition identified.
 - **Budget Risk Multiple:** Realized net basket result divided by its valid positive frozen effective normalized risk budget; unavailable for legacy baskets.
+
+## Recovery-efficient planning (v0.4.0 design)
+
+- **Grid geometry:** Ordered selection of real entry pivots in a basket plan, including its distribution of adverse price spacings.
+- **Excluded pivot:** Real ladder reference deliberately not selected as an entry in the frozen geometry; distinct from a missed or retired level.
+- **Planned entry count:** Number of entry pivots selected for a basket, including the initial entry; distinct from structural depth and executed level count.
+- **Structural coverage:** Adverse price distance from the initial entry pivot to the deepest selected entry pivot.
+- **Volatility-normalized spacing:** Price distance between selected entry pivots relative to an observable volatility scale.
+- **Recovery-efficient planning:** Selection of a feasible grid geometry based on recovery efficiency and its trade-offs with risk, coverage and accumulation capacity; the selection hypothesis is identified by the configured geometry-selection rule.
+
+- **Normalized Recovery Distance (NRD):** Favorable price distance from a modeled executable closing quote to net break-even, divided by an observable volatility scale; a geometric diagnostic, not a recovery probability.
+- **Normalized Structural Coverage (NSC):** Structural coverage divided by the same observable volatility scale; distinct from normalized distance to invalidation.
+- **Recovery efficiency frontier:** Feasible candidate geometries not dominated by any other comparable feasible geometry across the selected risk, recovery, exposure and accumulation objectives.
+
+- **Adaptive Spacing Error (ASE):** Greatest absolute logarithmic deviation of adjacent selected-entry spacing from the reference volatility scale; undefined for a single-entry geometry.
+- **Single-entry fallback:** A feasible geometry containing only the initial entry, available when no feasible accumulation geometry exists under the experimental multi-entry preference.
+
+- **Requested planning policy:** Policy selected in the EA configuration for a new basket.
+- **Effective planning policy:** Policy actually used to choose the frozen plan, which may differ from the requested policy when the volatility fallback is used.
+- **Volatility readiness:** Availability of sufficient valid, synchronized observations and a usable volatility scale within the current Micro VWAP anchor for geometry selection.
+
+- **Deepest planned structural index:** Greatest original adverse ladder index included in the frozen entry geometry, independent of its planned entry count.
+- **Geometry counterfactual:** Alternative selection from the same observed opportunity under another geometry-selection rule or accumulation preference; not a simulated trading outcome.
