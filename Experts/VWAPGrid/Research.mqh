@@ -245,9 +245,13 @@ public:
         }
       for(int i=0;i<plan.ladder.count;i++) ladder+=(i==0 ? "" : "|")+VGRNum(plan.ladder.prices[i]);
       for(int k=0;k<VG_SHADOW_POLICIES;k++) VGShadowInit(c.policies[k],reached);
-      Event("SHADOW_START",id,0,StringFormat("start_ms=%I64d;horizon_ms=%I64d;direction=%d;deepest=%d;executed=%d;fixed_max=%d;trailing_offset=%d;reached=%I64d;invalidation=%s;loss_cap=%s;ledger=%s;cost_per_lot=%s;cost_known=%d;legs=%s;ladder=%s;policies=STRUCTURAL|ADAPTIVE_25|ADAPTIVE_50|ADAPTIVE_75",
+      const double point=SymbolInfoDouble(m_symbol,SYMBOL_POINT);
+      Event("SHADOW_START",id,0,StringFormat("start_ms=%I64d;horizon_ms=%I64d;direction=%d;deepest=%d;executed=%d;fixed_max=%d;trailing_offset=%d;reached=%I64d;invalidation=%s;loss_cap=%s;ledger=%s;cost_per_lot=%s;cost_known=%d;legs=%s;ladder=%s;tick_size=%s;stops=%s;freeze=%s;policies=STRUCTURAL|ADAPTIVE_25|ADAPTIVE_50|ADAPTIVE_75",
          c.start,c.horizon,(int)plan.direction,deepest,executed,fixed_max,trailing_offset,reached,
-         VGRNum(VGInvalidation(plan)),VGRNum(loss_cap),VGRNum(c.ledger),VGRNum(c.cost),(int)costs_known,legs,ladder));
+         VGRNum(VGInvalidation(plan)),VGRNum(loss_cap),VGRNum(c.ledger),VGRNum(c.cost),(int)costs_known,legs,ladder,
+         VGRNum(SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE)),
+         VGRNum(point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_STOPS_LEVEL)),
+         VGRNum(point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_FREEZE_LEVEL))));
       if(ShadowAdvance(c,tick)) ArrayResize(m_shadows,n);
       else m_shadows[n]=c;
      }
@@ -261,12 +265,16 @@ public:
         {
          m_protection_id=id; m_peak_sample=0; m_block_key=""; m_sync_key=""; m_attempt_key="";
         }
+      string server_stops="";
+      for(int i=0;i<p.members && i<VG_MAX_MEMBERS;i++)
+         server_stops+=(i==0 ? "" : "|")+VGRNum(p.server_stops[i]);
+      const VGExitState committed=(rejected ? prior : d.next);
       const string detail=StringFormat("active=%d;route=%s;activation_ms=%I64d;target=%s;current_net=%s;cost_known=%d;volume=%s;peak=%s;desired=%s;money_stop=%s;structural_stop=%s;committed_stop=%s;group_net_est=%s;broker_net_est=%s;shortfall=%s;confirmed=%d;members=%d",
-         (int)d.next.active,EnumToString(d.next.route),d.next.activation_ms,VGRNum(d.target),
+         (int)committed.active,EnumToString(committed.route),committed.activation_ms,VGRNum(d.target),
          VGRNum(d.current_net),(int)costs_known,VGRNum(volume),VGRNum(p.peak),
          VGRNum(p.desired),VGRNum(d.monetary),VGRNum(d.structural),
-         VGRNum(d.next.active ? d.next.stop : EMPTY_VALUE),VGRNum(p.group_net),
-         VGRNum(p.broker_net),VGRNum(p.shortfall),p.confirmed,p.members);
+         VGRNum(committed.active ? committed.stop : EMPTY_VALUE),VGRNum(p.group_net),
+         VGRNum(p.broker_net),VGRNum(p.shortfall),p.confirmed,p.members)+";server_stops="+server_stops;
       const string reason=(rejected ? "broker_validation" :
          (!costs_known ? "unknown_cost" : (!VGValidNumber(d.current_net) ? "projection" : "no_feasible_improvement")));
       const string attempt_key=VGRNum(d.target)+";"+reason;
@@ -282,7 +290,7 @@ public:
       if(blocked && m_block_key!=reason)
         { Event("PROFIT_LOCK_BLOCKED",id,0,detail+";reason="+reason); m_block_key=reason; }
       if(!blocked) m_block_key="";
-      const string sync_key=IntegerToString(p.confirmed)+"/"+IntegerToString(p.members)+";"+VGRNum(d.next.active ? d.next.stop : EMPTY_VALUE)+";"+VGRNum(p.broker_net);
+      const string sync_key=IntegerToString(p.confirmed)+"/"+IntegerToString(p.members)+";"+VGRNum(committed.active ? committed.stop : EMPTY_VALUE)+";"+server_stops;
       if(d.next.active && !rejected && sync_key!=m_sync_key)
         { Event("BROKER_SL_SYNC",id,0,detail); m_sync_key=sync_key; }
      }

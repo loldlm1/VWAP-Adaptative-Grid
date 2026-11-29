@@ -297,9 +297,10 @@ private:
       if(vg_research.Enabled())
         {
          ResearchDeals();
+         if(m_shadow_seen!=m_record.identity) vg_research.Event("SHADOW_NOT_STARTED",m_record.identity,0,"reason=no_observed_activation_opportunity");
          if(m_record.profit_active) vg_research.Event("PROFIT_PEAK",m_record.identity,0,
          "final=1;peak="+VGRNum(m_record.profit_peak)+";desired="+VGRNum(m_record.profit_peak*m_record.profit_lock_percent/100.0));
-      vg_research.Closed(m_record.identity,m_record.plan.direction,VGInvalidation(m_record.plan),
+         vg_research.Closed(m_record.identity,m_record.plan.direction,VGInvalidation(m_record.plan),
                             m_deal_net,m_record.plan.depth,m_record.reached,m_record.executed,
                             m_research_exit=="" ? "broker_or_external_see_deal_reason" : m_research_exit);
         }
@@ -922,6 +923,10 @@ private:
       // Recheck against the same real broker stop rules used by execution.
       if(decision.advanced && !VGStopValid(m_symbol,m_record.plan.direction,tick,decision.next.stop))
         {
+         // Preserve valid peak and structural progress even if the final
+         // broker constraint read rejects this candidate.
+         if(prior.active && decision.next.peak>prior.peak)
+           { m_record.profit_peak=decision.next.peak; Save(); }
          if(vg_research.Enabled())
            {
             VGProtectionView p; ProtectionView(p);
@@ -1196,7 +1201,12 @@ public:
 
    void Shutdown()
      {
-      if(vg_research.Enabled() && m_record.phase!=VG_FLAT) ResearchDeals();
+      if(vg_research.Enabled() && m_record.phase!=VG_FLAT)
+        {
+         ResearchDeals();
+         if(m_record.identity>0 && m_shadow_seen!=m_record.identity)
+            vg_research.Event("SHADOW_NOT_STARTED",m_record.identity,0,"reason=run_end_before_observed_activation");
+        }
       if(m_closed_count>0 && !MQLInfoInteger(MQL_OPTIMIZATION))
          PrintFormat("VG SESSION | baskets=%d positive=%d net=%.2f worst=%.2f max_account_dd=%.2f max_lots=%.8f",
                      m_closed_count,m_winners,m_closed_net,m_worst_result,m_max_drawdown,m_max_exposure);

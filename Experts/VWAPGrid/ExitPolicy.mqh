@@ -34,6 +34,7 @@ struct VGProtectionView
   {
    double peak,desired,group_net,broker_net,shortfall;
    int confirmed,members;
+   double server_stops[VG_MAX_MEMBERS];
   };
 
 double VGProtectionShortfall(const double desired,const double committed)
@@ -58,6 +59,7 @@ void VGProtectionSnapshot(CVGExitProjection &p,const bool costs_known,const bool
    for(int i=0;i<p.count;i++)
      {
       const double sl=p.legs[i].stop;
+      out.server_stops[i]=(sl!=0.0 && VGValidNumber(sl) ? sl : EMPTY_VALUE);
       if(group_stop!=0.0 && VGValidNumber(sl) && sl!=0.0 &&
          (double)p.direction*(sl-group_stop)>=-tolerance) out.confirmed++;
       if(!valid) continue;
@@ -207,6 +209,7 @@ void VGAdaptiveExit(CVGExitProjection &projection,const VGPlan &plan,
       !VGValidNumber(m.tick_size) || m.tick_size<=0.0) return;
    const VG_DIRECTION dir=plan.direction;
    const bool current_valid=projection.Net(m.quote,out.current_net);
+   if(!current_valid) out.current_net=EMPTY_VALUE;
    bool target_hit=false;
    if(!prior.active && VGExitTarget(projection,plan,deepest,out.target))
       target_hit=(dir==VG_BUY ? m.quote>=out.target : m.quote<=out.target);

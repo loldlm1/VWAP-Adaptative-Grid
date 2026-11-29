@@ -6,7 +6,7 @@ A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pul
 
 ## v0.2.0 integration candidate (not merged)
 
-Core adaptive exit is under development on the design/integration branch. New policy defaults to STRUCTURAL; ADAPTIVE is experimental and unqualified pending native compilation, cumulative runner, matched baseline and Demo recovery. Story #11 and PR #19 track delivery. Research schema 2, Shadow and dashboard extensions remain pending. See the approved adaptive-profit-protection design. This is not a live-trading release.
+The integrated candidate includes core adaptive exit, schema-5 recovery, schema-2 telemetry, fixed-exposure Shadow research and Pandora protection display. STRUCTURAL remains the default; ADAPTIVE is experimental and unqualified pending full native QA. Story #11 and draft PR #19 track delivery. The owner reported successful compilation of the core checkpoint (26a145a); later integrated source has not been compiled or run. See the [approved design](docs/adaptive-profit-protection.md) and [current QA protocol](docs/t01-native-check.md). This is not a live-trading release.
 
 ## Start here
 
@@ -23,6 +23,6 @@ MQL5 / MT5, one deterministic engine, no runtime AI, no arbitrary martingale mul
 
 Repository name retains its original spelling; project documentation uses "Adaptive".
 
-### Research diagnostics (T08)
+### Research diagnostics (v0.1.0 T08; extended in v0.2.0 T04–T05)
 
 Enable `Research_Debug` in a single real-tick tester run to export a local CSV. See [research export](docs/research-export.md). Default false; excluded from optimization.

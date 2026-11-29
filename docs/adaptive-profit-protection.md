@@ -1,6 +1,6 @@
 # Adaptive Profit Protection — v0.2.0 design
 
-Status: grill-with-docs complete. All five rounds (Q1–Q36) approved by the owner; design ready for the separately selected to-spec phase. No implementation, new Story, tickets, release, or trading authorization. Baseline: main commit c4837da4452c6ff527a113821535940bf30ab1ee (v0.1.0 experimental). The original contract remains in strategy.md.
+Status: grill-with-docs complete. All five rounds (Q1–Q36) approved by the owner; Story #11 and tickets #12–#18 are published. Draft PR #19 integrates the candidate; native acceptance is pending. No release or trading authorization. Baseline: main commit c4837da4452c6ff527a113821535940bf30ab1ee (v0.1.0 experimental). The original contract remains in strategy.md.
 
 ## Motivation
 

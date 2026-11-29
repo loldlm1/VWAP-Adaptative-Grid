@@ -565,6 +565,13 @@ void ShadowExitScenarios()
    VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
    Check(adaptive.status==VG_SHADOW_EXIT && adaptive.net==40.0 && adaptive.reason==VG_SHADOW_STOP,
          "SELL shadow uses the supplied executable Ask path");
+   VGShadowInit(adaptive,-1);
+   m.quote=90.0; m.time_ms=1000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,1000,m,adaptive);
+   m.quote=96.0; m.time_ms=2000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,1000,m,adaptive);
+   Check(adaptive.status==VG_SHADOW_EXIT && adaptive.last==2000 && adaptive.net==40.0,
+         "Observed exit exactly at horizon precedes censoring");
   }
 
 int OnInit()
