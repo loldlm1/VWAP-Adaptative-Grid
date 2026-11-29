@@ -4,6 +4,10 @@ A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pul
 
 **Status:** v0.1.0 — owner-accepted experimental baseline ([Story #1](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/1), [PR #9](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/9)). All eight implementation slices, including T08 research telemetry, are delivered. Both EAs compiled with zero errors; the cumulative native runner reported 77/77 passed at source revision `045bb0f`. Two XAUUSD real-tick research exports were analyzed. See [validation status](docs/validation.md) for explicitly deferred checks. Not a live-trading release or evidence of a validated edge.
 
+## v0.2.0 integration candidate (not merged)
+
+Core adaptive exit is under development on the design/integration branch. New policy defaults to STRUCTURAL; ADAPTIVE is experimental and unqualified pending native compilation, cumulative runner, matched baseline and Demo recovery. Story #11 and PR #19 track delivery. Research schema 2, Shadow and dashboard extensions remain pending. See the approved adaptive-profit-protection design. This is not a live-trading release.
+
 ## Start here
 
 - [AGENTS.md](AGENTS.md): repository instructions and Matt workflow.

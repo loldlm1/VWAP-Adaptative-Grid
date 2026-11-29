@@ -61,7 +61,7 @@ bool VGExitStopValid(const VG_DIRECTION dir,const VGExitMarket &m,const double p
    const double distance=(double)dir*(m.quote-p);
    const double units=p/m.tick_size;
    return VGValidNumber(units) && MathAbs(units)<=9e15 &&
-          MathAbs(units-MathRound(units))<=1e-7 &&
+          MathAbs(p-MathRound(units)*m.tick_size)<=m.tick_size*1e-7 &&
           distance>=m.tick_size*0.999999 && distance+m.tick_size*1e-8>=m.stops &&
           (m.freeze<=0.0 || distance>m.freeze);
   }
@@ -111,6 +111,8 @@ bool VGExitMoneyStop(CVGExitProjection &projection,const VG_DIRECTION dir,
    // Freeze distance is strict. Account for a boundary tick and rounding.
    for(int i=0;i<3 && hi>=lo && !VGExitStopValid(dir,m,(double)dir*hi*size);i++) hi-=1.0;
    if(hi<lo || !VGExitStopValid(dir,m,(double)dir*hi*size)) return false;
+   // An unchanged peak can still become feasible as quote constraints relax.
+   // If no tick beyond the committed stop is available, no solve is needed.
    double low_net,high_net;
    if(!projection.Net((double)dir*lo*size,low_net) ||
       !projection.Net((double)dir*hi*size,high_net) || low_net>high_net) return false;

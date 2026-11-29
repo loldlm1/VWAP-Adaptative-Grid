@@ -1,5 +1,5 @@
-#property version "0.010"
-#property description "VWAP Adaptive Grid v0.1.0 - integration candidate"
+#property version "0.020"
+#property description "VWAP Adaptive Grid v0.2.0 - integration candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
@@ -71,9 +71,6 @@ int OnInit()
       Print("VWAP Grid: hedging account required");
       return INIT_FAILED;
      }
-   // Intermediate T01 slice: ADAPTIVE cannot trade until the exit engine is integrated.
-   if(Exit_Policy==ADAPTIVE)
-     { Print("ADAPTIVE exit engine pending integration"); return INIT_FAILED; }
    g_market.Reset();
    g_regime.Init(g_config);
    g_signals.Reset();
@@ -84,7 +81,7 @@ int OnInit()
    vg_research.Init(Research_Debug,_Symbol,g_config);
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                     (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
-   Print("VWAP Adaptive Grid v0.1.0 integration candidate; native QA pending.");
+   Print("VWAP Adaptive Grid v0.2.0 integration candidate; native QA pending.");
    return INIT_SUCCEEDED;
   }
 

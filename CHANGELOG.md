@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — integration candidate (unreleased)
+
+- T01–T03: selectable STRUCTURAL/ADAPTIVE policy, per-basket frozen lock fraction, schema-5 migration and shared monetary/structural protection decision, pending native verification.
+- Research schema 2, Shadow, Pandora extension and integrated acceptance remain pending.
+
 ## 0.1.0 — experimental baseline (2026-11-29)
 
 - Anchored closed-M1 VWAP, Classic/Fibonacci/Camarilla pivots and executable quote entry signals.

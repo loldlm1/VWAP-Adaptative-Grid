@@ -422,15 +422,15 @@ void MonetaryExitScenarios()
    CVGTestExitProjection p;
    p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=2.0;
    VGExitMarket m;
-   m.quote=110.0; m.tick_size=0.1; m.stops=0.1; m.freeze=0.0; m.time_ms=1000;
+   m.quote=110.0; m.tick_size=0.25; m.stops=0.25; m.freeze=0.0; m.time_ms=1000;
    VGExitState state;
    ZeroMemory(state); state.reached=-1;
    double stop;
-   Check(VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop) && MathAbs(stop-105.1)<1e-8,
+   Check(VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop) && MathAbs(stop-105.25)<1e-8,
          "BUY full monetary target rounds toward protection");
    p.direction=VG_SELL;
    m.quote=90.0;
-   Check(VGExitMoneyStop(p,VG_SELL,m,105.0,state,49.0,false,stop) && MathAbs(stop-94.9)<1e-8,
+   Check(VGExitMoneyStop(p,VG_SELL,m,105.0,state,49.0,false,stop) && MathAbs(stop-94.75)<1e-8,
          "SELL full monetary target mirrors BUY");
    p.direction=VG_BUY; m.quote=110.0; m.stops=6.0;
    Check(!VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop),
@@ -447,17 +447,62 @@ void MonetaryExitScenarios()
    plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
    plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0;
    ZeroMemory(state); state.reached=-1;
-   m.stops=0.1;
+   m.stops=0.25;
    VGExitDecision d;
    VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,state,d);
    Check(d.activated && d.next.active && d.next.peak==98.0 &&
-         MathAbs(d.next.stop-105.1)<1e-8 && !d.fallback,
+         MathAbs(d.next.stop-105.25)<1e-8 && !d.fallback,
          "Shallow target activates full monetary protection at current peak");
    m.stops=6.0;
    VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,state,d);
    Check(d.fallback && !d.next.active,"Reached profitable target falls back without initial stop");
    VGAdaptiveExit(p,plan,1,1,2,1,false,50.0,m,state,d);
    Check(d.fallback && !d.next.active,"Unknown costs retain shallow provisional TP");
+  }
+
+void HybridExitScenarios()
+  {
+   CVGTestExitProjection p;
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
+   VGPlan plan;
+   ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=3; plan.depth=3;
+   plan.invalidation_index=0; plan.ladder.count=6;
+   for(int i=0;i<6;i++) plan.ladder.prices[i]=90.0+5.0*i;
+   VGExitMarket m;
+   m.quote=110.0; m.tick_size=0.25; m.stops=8.0; m.freeze=0.0; m.time_ms=1000;
+   VGExitState prior;
+   ZeroMemory(prior); prior.reached=-1;
+   VGExitDecision d;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.activated && d.next.route==VG_ACT_STRUCTURE && d.next.stop==100.0 &&
+         d.next.peak==100.0 && !d.fallback,
+         "Valid structural BE wins over infeasible initial money and fallback");
+   prior=d.next;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==102.0 && d.next.peak==100.0,
+         "Already active basket advances partially without resetting peak");
+   prior=d.next; m.quote=120.0; m.stops=0.25;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop>=110.0 && d.next.peak==200.0,
+         "Hybrid protection advances at new favorable high");
+   prior=d.next; m.quote=115.0;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.next.stop>=prior.stop && d.next.peak==200.0 && !d.fallback,
+         "Retracement never loosens protection or repeats activation");
+   VGAdaptiveExit(p,plan,3,3,2,2,false,50.0,m,prior,d);
+   Check(d.next.stop==prior.stop && d.next.peak==prior.peak && !d.advanced,
+         "Unknown costs preserve committed protection and peak");
+   // A shallow basket with only one favorable real pivot can still
+   // advance monetarily beyond the outermost pivot, not invent extensions.
+   plan.start=4; plan.depth=1;
+   ZeroMemory(prior); prior.reached=-1; m.quote=120.0; m.stops=0.25;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
+   Check(d.activated && d.next.stop==110.0,"Shallow activation with a single favorable reference");
+   prior=d.next; m.quote=150.0;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==125.0 && d.next.peak==500.0,
+         "Monetary trailing continues beyond last real pivot");
   }
 
 int OnInit()
@@ -473,6 +518,7 @@ int OnInit()
    DurableStateScenarios();
    ExitPolicyStateScenarios();
    MonetaryExitScenarios();
+   HybridExitScenarios();
    ResearchScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);

@@ -1,6 +1,7 @@
 #ifndef VWAP_GRID_BASKET_ENGINE_MQH
 #define VWAP_GRID_BASKET_ENGINE_MQH
 #include "Research.mqh"
+#include "ExitPolicy.mqh"
 
 struct VGBasketView
   {
@@ -829,6 +830,79 @@ private:
       if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
      }
 
+   void ManageAdaptive(const MqlTick &tick,const double quote)
+     {
+      if(m_live_count<=0 || !m_reconciled || m_dirty || !m_net_known) return;
+      CVGExitProjection projection;
+      projection.symbol=m_symbol;
+      projection.direction=m_record.plan.direction;
+      projection.ledger=m_deal_net;
+      projection.cost=m_cost;
+      projection.count=m_live_count;
+      for(int i=0;i<m_live_count;i++) projection.legs[i]=m_live[i];
+      VGExitMarket market;
+      market.quote=quote;
+      market.tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+      const double point=SymbolInfoDouble(m_symbol,SYMBOL_POINT);
+      market.stops=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_STOPS_LEVEL);
+      market.freeze=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_FREEZE_LEVEL);
+      market.time_ms=tick.time_msc;
+      VGExitState prior;
+      prior.active=m_record.profit_active;
+      prior.reached=m_record.trail_reached;
+      prior.peak=m_record.profit_peak;
+      prior.stop=m_record.trail_stop;
+      prior.activation_ms=m_record.activation_ms;
+      prior.route=m_record.activation_route;
+      VGExitDecision decision;
+      VGAdaptiveExit(projection,m_record.plan,m_record.deepest,m_record.executed,
+                     m_record.fixed_tp_max,m_record.trailing_offset,m_cost_known,
+                     m_record.profit_lock_percent,market,prior,decision);
+      // Recheck against the same real broker stop rules used by execution.
+      if(decision.advanced && !VGStopValid(m_symbol,m_record.plan.direction,tick,decision.next.stop))
+        {
+         if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
+         return;
+        }
+      if(decision.fallback)
+        {
+         if(vg_research.Enabled())
+            vg_research.Event("FIXED_TP_HIT",m_record.identity,0,
+               "target="+VGRNum(decision.target)+";net_est="+VGRNum(decision.current_net));
+         Closing(m_cost_known ? "activation fallback" : "fixed TP (provisional costs)");
+         SendClose(tick);
+         return;
+        }
+      if(decision.changed)
+        {
+         m_record.trail_reached=decision.next.reached;
+         m_record.profit_peak=decision.next.peak;
+         if(decision.advanced)
+           {
+            m_record.profit_active=decision.next.active;
+            m_record.trailing_armed=decision.next.active;
+            m_record.trail_stop=decision.next.stop;
+            m_record.activation_ms=decision.next.activation_ms;
+            m_record.activation_route=decision.next.route;
+            m_add_baseline=false;
+            Status("PROTECTION ACTIVE: additions locked");
+            if(vg_research.Enabled())
+              {
+               double net;
+               if(!projection.Net(m_record.trail_stop,net)) net=EMPTY_VALUE;
+               vg_research.Event("TRAIL_ARM_OR_ADVANCE",m_record.identity,0,
+                  "stop="+VGRNum(m_record.trail_stop)+";net_est="+VGRNum(net)+
+                  ";reached="+IntegerToString(m_record.trail_reached));
+              }
+           }
+         // Persist each new operational high-water mark, not the periodic
+         // research MFE. If this fails, retain the in-memory group protection,
+         // prevent new exposure and report loss of restart durability.
+         if(!Save()) Status("PROTECTION: persistence unavailable; additions blocked");
+        }
+      if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
+     }
+
    // An unknown close cannot be replayed merely because a timeout elapsed.
    // Terminal order and actual volume/ledger evidence resolve it.
    void ReconcileClose(const MqlTick &tick,bool &changed)
@@ -1100,6 +1174,8 @@ public:
         { Closing("trailing stop"); SendClose(tick); return false; }
       if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || !m_reconciled || OwnOrders())
         { m_add_baseline=false; return false; }
+      if(m_record.exit_policy==ADAPTIVE)
+        { ManageAdaptive(tick,quote); return false; }
       double target;
       if(m_record.executed<=m_record.fixed_tp_max && FixedTarget(0.0,0.0,m_record.deepest,target) &&
          (m_record.plan.direction==VG_BUY ? quote>=target : quote<=target) &&
@@ -1230,11 +1306,14 @@ public:
       if(!Project(out.invalidation,0.0,0.0,out.invalidation_net)) out.invalidation_net=EMPTY_VALUE;
       if(m_live_count<=0 || !out.net_known) return;
       out.be_valid=DisplayBE(out.be,out.be_net);
-      if(m_record.executed<=m_record.fixed_tp_max && m_record.deepest>0)
+      if((m_record.executed<=m_record.fixed_tp_max || m_record.exit_policy==ADAPTIVE) && m_record.deepest>0 &&
+         !m_record.profit_active)
         {
          out.tp_valid=FixedTarget(0.0,0.0,m_record.deepest,out.tp);
          if(out.tp_valid && !Project(out.tp,0.0,0.0,out.tp_net)) out.tp_net=EMPTY_VALUE;
         }
+      if(m_record.exit_policy==ADAPTIVE && m_record.profit_active)
+        { out.tp=EMPTY_VALUE; out.tp_net=EMPTY_VALUE; out.tp_valid=false; }
       if(out.trailing_armed)
         {
          out.trail=m_record.trail_stop;
