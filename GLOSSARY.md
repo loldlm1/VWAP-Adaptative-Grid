@@ -48,3 +48,6 @@
 - **Hybrid exit trailing:** Selection of the more protective valid structural and monetary stop candidates without weakening existing protection. Distinct from hybrid protection, which describes broker-side and EA-managed enforcement.
 - **Shadow exit policy:** An observational alternative exit rule evaluated against a defined hypothetical exposure and observed market path, without submitting orders or modifying actual basket decisions.
 - **Shadow cohort:** Alternative exit policies initialized from the same actual exposure and market observation, with independent hypothetical exits and no simulated additions.
+- **Activation fallback exit:** A profitable full-basket exit at the activation opportunity when initial monetary protection cannot be established and the positive exit projection is valid.
+- **Committed group protection:** The latest accepted favorable-only group stop enforced by the EA, distinct from the desired monetary floor and the separately confirmed broker stop on each position.
+- **Feasible monetary advance:** A favorable improvement to the committed group stop within the currently executable broker constraints; after activation it may protect less than the desired monetary floor.
