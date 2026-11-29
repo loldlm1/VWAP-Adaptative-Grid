@@ -2,6 +2,7 @@
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
+#include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
 int g_checks=0;
@@ -220,6 +221,39 @@ void AdaptiveMathScenarios()
          "SELL adverse and recovery crossing symmetry");
   }
 
+void RegimeScenarios()
+  {
+   double values[20];
+   for(int i=0;i<20;i++) values[i]=(double)(20-i);
+   double p80;
+   Check(VGNearestRank80(values,20,p80) && p80==16.0,
+         "Nearest-rank P80 uses rank 16 of 20");
+   double closes[11];
+   for(int i=0;i<11;i++) closes[i]=100.0-(double)i;
+   double ker;
+   Check(VGSignedKER(closes,11,ker) && ker==-1.0,"Signed KER adverse downward path");
+   for(int i=0;i<11;i++) closes[i]=100.0;
+   Check(VGSignedKER(closes,11,ker) && ker==0.0,"Flat valid KER is zero");
+   VGRegimeDecision buy,sell;
+   ZeroMemory(buy); ZeroMemory(sell);
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.2,0.1,19);
+   Check(!buy.known,"Fewer than 20 comparable observations stays warmup");
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.2,0.1,20);
+   VGRegimeObserve(sell,VG_SELL,-0.8,0.2,0.1,20);
+   Check(buy.known && buy.frozen && sell.known && !sell.frozen,"Freeze is directional");
+   VGRegimeObserve(sell,VG_SELL,0.8,0.1,0.1,20);
+   Check(!sell.frozen,"Expansion equal to P80 does not freeze");
+   VGRegimeObserve(sell,VG_SELL,0.8,-0.01,-0.02,20);
+   Check(!sell.frozen,"Compression never triggers freeze");
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.05,0.1,20);
+   Check(buy.frozen && buy.normal_count==1,"One normal bar does not thaw");
+   VGRegimeUnknown(buy);
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.05,0.1,20);
+   Check(buy.frozen && buy.normal_count==1,"Missing observations do not count toward thaw");
+   VGRegimeObserve(buy,VG_BUY,0.0,0.05,0.1,20);
+   Check(buy.known && !buy.frozen,"Two valid normal bars thaw directional gate");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -227,6 +261,7 @@ int OnInit()
    CrossingScenarios();
    BasketPlanScenarios();
    AdaptiveMathScenarios();
+   RegimeScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;

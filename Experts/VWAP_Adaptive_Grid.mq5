@@ -3,6 +3,7 @@
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
+#include "VWAPGrid\MarketRegime.mqh"
 
 input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
 input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
@@ -25,6 +26,7 @@ VGConfig g_config;
 CVGMarketData g_market;
 CVGEntrySignals g_signals;
 CVGBasketEngine g_basket;
+CVGMarketRegime g_regime;
 string g_last_status="";
 bool g_diagnostic_ui=false;
 
@@ -58,12 +60,13 @@ int OnInit()
       return INIT_FAILED;
      }
    g_market.Reset();
+   g_regime.Init(g_config);
    g_signals.Reset();
    g_last_status="";
    g_diagnostic_ui=Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                   (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE));
    if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
-   Print("VWAP Grid development: adaptive basket; regime and pressure trailing pending. Tester/Demo QA only.");
+   Print("VWAP Grid development: adaptive basket with directional regime; pressure trailing pending. Tester/Demo QA only.");
    return INIT_SUCCEEDED;
   }
 
@@ -75,6 +78,7 @@ void OnTick()
    VGEntrySignal signal;
    if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask)) return;
    const bool can_start=g_basket.Manage(tick);
+   g_regime.Refresh(_Symbol,tick.time);
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset();
@@ -88,10 +92,14 @@ void OnTick()
       return;
      }
 
-   // T04 supplies the regime gate. Protection executes before entry evaluation.
-   g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,can_start,signal);
+   // The regime is directional and affects exposure only, never protection.
+   const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
+   const VG_DIRECTION macro_direction=(midpoint>macro.value ? VG_BUY :
+                                        (midpoint<macro.value ? VG_SELL : VG_NEUTRAL));
+   g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,
+                      can_start && g_regime.Allowed(macro_direction),signal);
    if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder);
-   else if(!can_start) g_basket.ConsiderAddition(tick,macro,true);
+   else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
       PrintFormat("VWAP Grid T01: %s | direction=%s pivot=%s quote=%s",
@@ -106,7 +114,8 @@ void OnTick()
               "Upper: ",DoubleToString(micro.value+Standard_Deviation*micro.sigma,_Digits),
               "  Lower: ",DoubleToString(micro.value-Standard_Deviation*micro.sigma,_Digits),"\n",
               "Pivots: ",IntegerToString(ladder.count)," | ",signal.reason,
-              "\nBasket: ",g_basket.State()," | Regime and trailing pending");
+              "\nBasket: ",g_basket.State()," | BUY ",g_regime.State(VG_BUY),
+              " | SELL ",g_regime.State(VG_SELL)," | Trailing pending");
   }
 
 void OnDeinit(const int reason)
