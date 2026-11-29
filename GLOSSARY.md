@@ -40,7 +40,7 @@
 
 ## Adaptive exit research (v0.2.0 design)
 
-- **Exit policy:** The basket's chosen rules for taking profit and advancing exit protection; Structural retains the original policy and Adaptive is the candidate policy.
+- **Exit policy:** The basket's chosen rules for taking profit and advancing exit protection; Structural retains the original policy and is the default; Adaptive is the experimental hybrid exit policy.
 - **Profit Activation Target:** A profitable structural price reference that can initiate profit protection instead of requiring immediate closure.
 - **Profit protection phase:** The irreversible part of a basket lifecycle devoted to protecting and exiting existing exposure, during which no additional positions may be opened.
 - **Profit high-water mark:** The greatest valid estimated net basket profit observed from the activation tick onward, distinct from whole-basket research MFE.
@@ -55,3 +55,4 @@
 - **Shadow horizon:** Maximum observed time for a hypothetical policy to exit before it is recorded as censored.
 - **Protection shortfall:** Positive difference between desired monetary floor and the estimated profit at committed protection, distinct from realized execution slippage.
 - **Profit giveback:** Difference between a policy's valid maximum observed net profit and its exit net profit estimate, or the corresponding observed realized outcome when measuring an actual basket.
+- **Broker protection estimate:** Projected aggregate net outcome based on actual confirmed individual broker SL prices; not equivalent to a simultaneous or guaranteed realized basket exit.
