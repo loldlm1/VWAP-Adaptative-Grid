@@ -88,10 +88,11 @@ void PivotVectors()
    Check(ok && l.count==7 && MathAbs(l.prices[0]-80.0)<1e-8 &&
          MathAbs(l.prices[2]-92.36)<1e-8 && MathAbs(l.prices[5]-112.36)<1e-8,
          "Fibonacci ordered real levels");
+   r.close=105.0; // P would be 101.666..., not C.
    ok=VGBuildLadder(r,anchor,Camarilla,0.01,l);
-   Check(ok && l.count==9 && MathAbs(l.prices[0]-89.0)<1e-8 &&
-         MathAbs(l.prices[4]-100.0)<1e-8 && MathAbs(l.prices[8]-111.0)<1e-8,
-         "Camarilla uses C and eight references");
+   Check(ok && l.count==9 && MathAbs(l.prices[0]-94.0)<1e-8 &&
+         MathAbs(l.prices[4]-105.0)<1e-8 && MathAbs(l.prices[8]-116.0)<1e-8,
+         "Camarilla uses C and eight references, not conventional P");
    ok=VGBuildLadder(r,anchor,Camarilla,5.0,l);
    Check(ok && l.count==5,"Tick-size normalization deduplicates distinct theoretical pivots");
    r.high=r.low;
