@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.2.0 — integration candidate (unreleased)
+## 0.2.0 — experimental baseline (2026-11-29)
 
-- T08 / #20: bounded ADAPTIVE-only confirmed-progress closure and broker SL synchronization; largest remaining volume first, fresh executable quotes, conservative ambiguity/rejection handling and additional execution diagnostics. Repeat native QA pending.
+- T08 / #20: bounded ADAPTIVE-only confirmed-progress closure and broker SL synchronization; largest remaining volume first, fresh executable quotes, conservative ambiguity/rejection handling and additional execution diagnostics. Owner-reported compilation and cumulative runner pass at 90e2250; matched smoke exports support reduced staggered execution.
 
-- T01–T03: selectable STRUCTURAL/ADAPTIVE policy, per-basket frozen lock fraction, schema-5 migration and shared monetary/structural protection decision, pending native verification.
+- T01–T03: selectable STRUCTURAL/ADAPTIVE policy, per-basket frozen lock fraction, schema-5 migration and shared monetary/structural protection decision.
 - T04–T06: schema-2 actual protection diagnostics and conditional four-policy Shadow cohorts, plus cached Pandora protection display.
-- T07: integrated static review and QA/research protocol preparation; native full-candidate compilation, cumulative runner, matched baseline and debug/visual parity, actual binary migration, Demo/broker recovery and performance evidence remain pending. No release or selected profitable policy.
+- T07: integrated static review and QA/research protocol preparation; owner-reported compilation and runner pass (122 expected, exact compiler output and summary not supplied), two matched ADAPTIVE 50 smoke exports. Exact STRUCTURAL and debug/visual parity, actual binary migration, Demo/broker recovery, nonzero costs, performance and independent review remain pending. Owner authorized experimental squash merge and tracker closeout with limitations recorded. No release or selected profitable policy.
 
 ## 0.1.0 — experimental baseline (2026-11-29)
 

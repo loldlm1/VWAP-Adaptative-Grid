@@ -1,6 +1,6 @@
 # Pressure-Adaptive VWAP Pivot Grid
 
-Status: v0.1.0 owner-accepted experimental baseline. Approved Q1–Q32 and Story #1 plus T08 research amendment are retained as the original strategy contract. Future changes require a new design/spec from main. No validated trading edge or live-trading approval.
+Status: original v0.1.0 strategy contract, retained for STRUCTURAL comparison. The current v0.2.0 experimental baseline supplements this document through [Adaptive Profit Protection](adaptive-profit-protection.md), Story #11 and execution amendment #20. Future changes require a new design/spec from main. No validated trading edge or live-trading approval.
 
 ## 1. Objective
 
