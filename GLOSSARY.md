@@ -97,3 +97,6 @@
 - **Requested planning policy:** Policy selected in the EA configuration for a new basket.
 - **Effective planning policy:** Policy actually used to choose the frozen plan, which may differ from the requested policy when the volatility fallback is used.
 - **Volatility readiness:** Availability of sufficient valid, synchronized observations and a usable volatility scale within the current Micro VWAP anchor for geometry selection.
+
+- **Deepest planned structural index:** Greatest original adverse ladder index included in the frozen entry geometry, independent of its planned entry count.
+- **Geometry counterfactual:** Alternative selection from the same observed opportunity under another geometry-selection rule or accumulation preference; not a simulated trading outcome.
