@@ -71,3 +71,6 @@
 - **Scenario envelope:** The worst projected loss and associated feasibility constraints across the modeled fill subsequences of a candidate, including incomplete prefixes; not a statistical confidence interval or guaranteed loss bound.
 - **Remaining-plan feasibility:** Ability of the proposed next addition and every modeled subsequent fill subsequence to meet the frozen plan's recovery, budget and execution constraints using reconciled exposure.
 - **Planning Candidate Research:** Observational comparison of prospective grid plans at a common entry opportunity, recording modeled feasibility and diagnostics without simulating their full trading lifecycles.
+- **Recovery Burden Ratio (RBR):** Favorable price distance to net break-even divided by remaining adverse distance to invalidation, measured from a modeled executable closing quote; a geometric recovery diagnostic, not a probability.
+- **Planning counterfactual:** The candidate selection under a different risk budget or planning policy at the same observed opportunity, without assuming a subsequent execution path.
+- **Actual-exposure risk:** Projected net loss at frozen invalidation using only reconciled actual positions and ledger, excluding hypothetical future additions.
