@@ -26,3 +26,7 @@
 
 - **Virtual entry:** A frozen pivot price monitored by the EA for a market-order trigger rather than a broker-held pending order.
 - **Macro eligibility:** Permission to initiate or add to a basket in its macro VWAP direction; loss of eligibility alone is not an exit.
+
+- **Hybrid protection:** Broker-side per-position SL protection combined with EA-managed tick-level basket exits.
+- **Recovery Required:** An operational state in which an existing basket cannot be reconciled with certainty; new exposure is blocked and known protections are preserved.
+- **Planned loss:** Estimated net basket loss at frozen invalidation under the projected sequence of fills, not a guaranteed loss bound.
