@@ -86,3 +86,7 @@
 - **Structural coverage:** Adverse price distance from the initial entry pivot to the deepest selected entry pivot.
 - **Volatility-normalized spacing:** Price distance between selected entry pivots relative to an observable volatility scale.
 - **Recovery-efficient planning:** Selection of a feasible grid geometry based on recovery efficiency and its trade-offs with risk, coverage and accumulation capacity; the final selection rule is not yet settled.
+
+- **Normalized Recovery Distance (NRD):** Favorable price distance from a modeled executable closing quote to net break-even, divided by an observable volatility scale; a geometric diagnostic, not a recovery probability.
+- **Normalized Structural Coverage (NSC):** Structural coverage divided by the same observable volatility scale; distinct from normalized distance to invalidation.
+- **Recovery efficiency frontier:** Feasible candidate geometries not dominated by any other comparable feasible geometry across the selected risk, recovery, exposure and accumulation objectives.

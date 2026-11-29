@@ -1,6 +1,6 @@
 # Recovery-Efficient Adaptive Grid Planning — v0.4.0
 
-Status: owner-approved design decisions Q1–Q20; grill-with-docs remains open. Not an approved implementation specification, ticket set, release or trading authorization.
+Status: owner-approved design decisions Q1–Q25; grill-with-docs remains open. Not an approved implementation specification, ticket set, release or trading authorization.
 
 Baseline: [v0.3.0](risk-normalized-grid-planning.md), main closeout d1e0d7acc0d467eb96effa8b21fde0fda883cc66; accepted source 6e898e4fed47aba07449c2a9c421e5afd0f1f019. Preserve the existing experimental controls and their deferred verification obligations.
 
@@ -39,6 +39,14 @@ Q1–Q5 are the consolidated wording approved after the interrupted discussion, 
 - Q19: Assess actual economic results in matched full-strategy runs: net basket expectancy, risk-normalized expectancy, net results, equity drawdown, profit capture by structural depth and executed count, tail losses, exposure, opportunity frequency and out-of-sample stability. Improvement in a planning diagnostic alone is insufficient; neither increasing risk disproportionally nor avoiding nearly all trades is an acceptable automatic success. Quantitative acceptance thresholds remain to be agreed.
 - Q20: Use only existing real pivot references, with existing tick normalization and deduplication. No additional synthetic entry or invalidation levels, expanded Camarilla formula or multi-timeframe ladders in this scope. Existing exit-only reference extensions remain unchanged.
 
+## Approved design — Q21–Q25
+
+- Q21: Complement RBR with Normalized Recovery Distance (NRD), the nonnegative favorable distance to net break-even from the modeled executable closing quote divided by the contemporaneous unscaled Micro VWAP standard deviation. Investigate both maximum RBR and maximum NRD over all modeled fill subsequences. They are geometric diagnostics, not recovery probabilities. A lower RBR obtained through a more distant invalidation does not imply a smaller absolute recovery distance.
+- Q22: Investigate Normalized Structural Coverage (NSC), the absolute price distance between the initial and deepest selected entry pivots divided by the same observable volatility scale. Distinguish coverage from count and from the distance to invalidation. Larger coverage alone does not establish better geometry.
+- Q23: Investigate a Pareto frontier among feasible candidates: minimize planned risk, maximum RBR, maximum NRD and peak exposure; maximize structural coverage and planned entry count. A candidate dominates another if no worse on every dimension and strictly better on at least one. Do not introduce arbitrary objective weights or equate frontier membership with an executable final selection. At a common opportunity with a positive shared volatility scale, raw and normalized structural coverage have equivalent ordering.
+- Q24: Investigate the relationship between spacing, observable volatility/regime and effective recovery using existing Micro VWAP, KER and BandWidth information. Common positive scaling alone cannot change candidate order. Validate the stability of the scale near anchor resets; do not assume high volatility always favors wide spacing, introduce another indicator or approve a mandatory spacing gate prematurely.
+- Q25: Separate the structural candidate universe, risk/execution feasibility, recovery efficiency frontier and eventual deterministic adaptive selection. Use development evidence and matched full native backtests to investigate and evaluate the selection rule. Existing contiguous-plan observations cannot establish realized economics of unexecuted sparse geometries. The final selection and tie-breaking rule remain open.
+
 ## Consistency and examples
 
 A plan selecting structural P1, P3 and P5 has three planned entries and a deepest planned structural index of five. P2 and P4 are excluded, not temporarily missed levels; the original ladder still defines recovery and trailing references. With invalidation offset one and an available P6, P6 is the reserved invalidation. Actual structural pressure may advance independently of executed entry count, including when an excluded pivot is crossed. The precise tracking boundary and index representation must be resolved in the specification.
@@ -55,10 +63,10 @@ Existing candidate telemetry can diagnose contiguous feasibility and recovery ge
 
 ## Remaining grill-with-docs frontier
 
-- Define precise comparable objectives and dominance directions, including coverage, recovery burden under differing boundaries, volatility normalization and prevention of degeneracy toward one-entry plans.
+- Refine the approved diagnostic objectives into a comparable frontier contract, including invalid or incomplete metrics, numeric comparisons and prevention of degeneracy toward one-entry plans.
 - Determine the operational role of volatility-normalized spacing, valid scale and warmup/reset behavior, without look-ahead.
 - Resolve the deterministic final selection, tie-breaking, no-feasible-plan behavior and interaction with existing constraints; do not infer them from Pareto membership alone.
 - Define structural-index mapping, persistence/migration, crossing and retirement behavior, performance bounds and reuse, telemetry and dashboard semantics, compatibility and public behavior test seams.
 - Predeclare matched controls, research protocol, sample requirements and acceptance criteria, cost sensitivity and native validation obligations; define how to handle insufficient evidence without adopting the new policy.
 
-Next action: continue the design interview from Q21. After the frontier is resolved and the owner confirms shared understanding, explicitly select Matt to-spec (story), then to-tickets preview and approval, then implement-spec. No EA code, version metadata, story, implementation ticket, release or merge is authorized by this design record.
+Next action: continue the design interview from Q26. After the frontier is resolved and the owner confirms shared understanding, explicitly select Matt to-spec (story), then to-tickets preview and approval, then implement-spec. No EA code, version metadata, story, implementation ticket, release or merge is authorized by this design record.
