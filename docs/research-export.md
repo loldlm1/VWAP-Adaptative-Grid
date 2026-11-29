@@ -61,3 +61,7 @@ The existing CSV envelope and prior events are retained. RUN declares schema=4, 
 - GEOMETRY_RESULT: reconciled actual result by basket ID (including fallback), selected count and depth, reached pressure, executed count and deepest fill, net and risk multiples, whole-basket observed positive MFE, signed net/MFE capture when positive denominator exists, giveback and actual peak lots. selected_fill_ratio is executed count divided by selected count. The earlier BASKET_CLOSED planned field remains structural depth; its historical fill_ratio uses that structural denominator, not selected count. Use GEOMETRY_RESULT for sparse planned-entry fill ratio. Run-local opportunity may not survive restart; join realized rows through durable basket identity when available and do not infer missing opportunities.
 
 Numeric NA means unavailable, not zero. No private raw exports or account-level monetary results in Git. A native real-tick debug/off parity test and complete schema-4 export reconciliation are pending.
+
+### Consolidated operational input surface (#43)
+
+For new RECOVERY_EFFICIENT baskets, the existing COVERAGE_FIRST rule and true multi-entry preference are now assigned internally rather than exposed as public inputs. RUN still identifies the active rule/preference; schema 4 and all six diagnostic alternatives remain unchanged. Old preset selector input names are obsolete. Historical persisted baskets preserve their own rule/preference and frozen geometry. The ten-observation volatility fallback remains unchanged.

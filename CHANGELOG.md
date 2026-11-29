@@ -6,7 +6,8 @@
 - #34–#36: frozen real-pivot selection masks and original-index pressure, schema-7 state with exact historical layouts, complete sparse fill envelopes, normalized recovery/spacing metrics, deterministic Pareto/lexicographic selection, volatility readiness and normalized fallback. Default LEGACY_PLAN and STRUCTURAL retained.
 - #37–#38: schema-4 geometry research and observational alternatives, compact cached Pandora diagnostics, original exit and protection presentation.
 - #39: static integration review and native acceptance checklist; both EAs use compiler metadata 1.040 following the prior compiler-format exception. Native compilation, RED/GREEN, matched control and operational parity, measured runtime and independent review remain pending.
-- #40: research protocol and verified development archive coverage; no new v0.4.0 economic runs, nomination, OOS qualification, release or adoption.
+- #40/#42: reduced development protocol and audited two continuous coverage-first runs against eight historical restarted controls; owner accepts exploratory engineering consolidation despite unmet economic gate. No qualified nomination, OOS qualification, release or adoption.
+- #43/#44: remove the two public selector inputs, set existing COVERAGE_FIRST/true internally for new baskets and keep all internal alternatives, schema 7, schema 4 and the unchanged 177-check suite. Source contraction is statically equivalent to the earlier explicit COVERAGE_FIRST/true configuration. Final native compilation and matched operational parity remain pending. Pre-contraction owner-reported 177/177 is retained as historical evidence.
 
 ## 0.3.0 — experimental baseline (2026-11-29)
 
