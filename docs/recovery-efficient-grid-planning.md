@@ -1,0 +1,64 @@
+# Recovery-Efficient Adaptive Grid Planning — v0.4.0
+
+Status: owner-approved design decisions Q1–Q20; grill-with-docs remains open. Not an approved implementation specification, ticket set, release or trading authorization.
+
+Baseline: [v0.3.0](risk-normalized-grid-planning.md), main closeout d1e0d7acc0d467eb96effa8b21fde0fda883cc66; accepted source 6e898e4fed47aba07449c2a9c421e5afd0f1f019. Preserve the existing experimental controls and their deferred verification obligations.
+
+## Motivation
+
+Maximum feasible depth is a feasibility decision, not evidence of superior economic outcomes. Unequal real pivot spacings can produce nonmonotonic recovery burdens across depths. Investigate whether selecting the geometry, rather than always selecting the deepest feasible contiguous plan, improves economic results within the existing frozen risk contract. This must not implicitly cap a grid at three entries or suppress the opportunity to capture extended favorable moves with shallow or deep exposure.
+
+## Approved design — consolidated Q1–Q10
+
+Q1–Q5 are the consolidated wording approved after the interrupted discussion, not a verbatim recovery of its original messages. Q6–Q10 are the subsequently approved continuation.
+
+- Q1: Evaluate consecutive and nonconsecutive selections of real pivots, adapting both spacing and depth.
+- Q2: Investigate spacing relative to observable volatility; do not impose rigid close/intermediate/far distance presets.
+- Q3: Preserve the frozen effective risk budget, monetary and broker constraints, base-lot semantics and validation of increasing fill subsequences, including incomplete prefixes. No budget increase, invented prices or forced risk utilization.
+- Q4: Investigate recovery efficiency rather than always maximizing feasible depth. Consider Recovery Burden Ratio (RBR) without arbitrary weights. Minimizing RBR alone is not an approved selection rule and must not trivially favor single-entry plans.
+- Q5: Use chronological separation between research and validation to reduce overfitting.
+- Q6: Distinguish structural depth/pressure, planned entry count, deepest executed structural level and actual executed level count.
+- Q7: An excluded pivot is not an eligible entry even if touched and monetary budget remains. Distinguish deliberate exclusion from an eligible selected level missed due to market conditions or subsequently retired.
+- Q8: Recovery_Offset_Levels continues to refer to the original frozen real ladder, not steps between selected entries; preserve recovery sizing mathematics.
+- Q9: Preserve LEGACY_PLAN (default) and RISK_NORMALIZED as unchanged controls; introduce a third experimental planning policy (working identifier RECOVERY_EFFICIENT), independent of exit policy.
+- Q10: Freeze candidate-selection rules before evaluating reserved periods. Proposed chronological protocol accepted in the consolidated discussion: January–May 2026 development, June–August forward, September–November final holdout, subject to actual available complete data. Initial four-session probes are diagnostic only. Do not use reserved outcomes to tune the evaluated rules.
+
+## Approved design — Q11–Q15
+
+- Q11: Preserve the existing initial VWAP entry signal; adapt the accumulation geometry, not the initial signal rules. The first selected entry is the signaled real pivot.
+- Q12: Determine the candidate's invalidation from its deepest selected entry plus the configured adverse Invalidation_Offset_Levels on the original real ladder. Freeze it before initiation, never widen it after initiation or move it independently to improve a diagnostic.
+- Q13: Investigate volatility-normalized spacing D(i,j) = abs(P_i - P_j) / sigma_micro using the existing unscaled Micro VWAP standard deviation available at the decision time. Investigate instability near anchor resets and invalid or zero sigma before defining any operational use. No new indicator or mandatory volatility threshold has been approved.
+- Q14: Enumerate all structurally valid ordered subsets containing the initial entry within the available real ladder and entry-count cap. Evaluate all required increasing fill subsequences for each candidate with existing recovery, risk, margin and broker constraints. No genetic, stochastic or AI runtime selector.
+- Q15: Investigate separate objectives: planned risk, recovery burden, structural coverage, planned entry count and peak exposure. Explore Pareto dominance without arbitrary weighted scores. A final deterministic choice and tie-break rule are outstanding; a Pareto frontier alone does not select an executable plan.
+
+## Approved design — Q16–Q20
+
+- Q16: For the new policy, Grid_Max_Levels (default 6) is a ceiling on selected entries including L1, not a restriction to consecutive indices or an implicit limit of three positions. Explore the available adverse real ladder independently of the selected-entry count; legacy policies retain their semantics. Six is not guaranteed when structural references or risk are insufficient.
+- Q17: Allow dense, intermediate, sparse and mixed spacings within one frozen geometry. These descriptions are not separate fixed presets or mandatory categories.
+- Q18: Preserve ADAPTIVE exit mathematics, activation and fallback rules, including extended favorable profit capture from a single executed entry. Preserve STRUCTURAL controls. Existing structural activation eligibility and low-count fallback remain based on executed count, not structural depth or planned entry count. Investigating changed exit policy is deferred; no v0.5 scope is approved.
+- Q19: Assess actual economic results in matched full-strategy runs: net basket expectancy, risk-normalized expectancy, net results, equity drawdown, profit capture by structural depth and executed count, tail losses, exposure, opportunity frequency and out-of-sample stability. Improvement in a planning diagnostic alone is insufficient; neither increasing risk disproportionally nor avoiding nearly all trades is an acceptable automatic success. Quantitative acceptance thresholds remain to be agreed.
+- Q20: Use only existing real pivot references, with existing tick normalization and deduplication. No additional synthetic entry or invalidation levels, expanded Camarilla formula or multi-timeframe ladders in this scope. Existing exit-only reference extensions remain unchanged.
+
+## Consistency and examples
+
+A plan selecting structural P1, P3 and P5 has three planned entries and a deepest planned structural index of five. P2 and P4 are excluded, not temporarily missed levels; the original ladder still defines recovery and trailing references. With invalidation offset one and an available P6, P6 is the reserved invalidation. Actual structural pressure may advance independently of executed entry count, including when an excluded pivot is crossed. The precise tracking boundary and index representation must be resolved in the specification.
+
+A buy starting at Camarilla S1 with S4 reserved can select at most S1, S2 and S3, regardless of a six-entry limit. Other starting points may support more, depending on the available real references, broker constraints and frozen budget. A favorable move from one executed entry can still activate ADAPTIVE profit protection subject to the existing costs and execution constraints; it is not guaranteed to produce a large gain.
+
+ADR 0007 remains applicable to the frozen budget and conservative scenario feasibility contract. Its maximum-feasible-depth selection remains the RISK_NORMALIZED control, not the proposed third policy's objective. See [ADR 0008](adr/0008-select-frozen-grid-geometry.md).
+
+## Research evidence and limits
+
+The owner supplied eight private archived XAUUSD schema-3 backtests for Scalper and Intraday, comparing LEGACY_PLAN and RISK_NORMALIZED at 2% with ADAPTIVE exit and 50% protection setting. Prior discussion identified the development coverage as January–May 2026; verify date coverage, completeness, matching settings and actual event/ledger reconciliation before relying on that characterization in quantitative conclusions. These are not eight independent statistical samples. No raw exports, account details or private presets are committed. No claim of a validated edge or successful v0.4 backtest.
+
+Existing candidate telemetry can diagnose contiguous feasibility and recovery geometry; it cannot establish realized profits of unexecuted sparse geometries. Actual matched native real-tick backtests are required. Reserve unseen validation periods; any already inspected or used period must be identified and must not be represented as an untouched holdout.
+
+## Remaining grill-with-docs frontier
+
+- Define precise comparable objectives and dominance directions, including coverage, recovery burden under differing boundaries, volatility normalization and prevention of degeneracy toward one-entry plans.
+- Determine the operational role of volatility-normalized spacing, valid scale and warmup/reset behavior, without look-ahead.
+- Resolve the deterministic final selection, tie-breaking, no-feasible-plan behavior and interaction with existing constraints; do not infer them from Pareto membership alone.
+- Define structural-index mapping, persistence/migration, crossing and retirement behavior, performance bounds and reuse, telemetry and dashboard semantics, compatibility and public behavior test seams.
+- Predeclare matched controls, research protocol, sample requirements and acceptance criteria, cost sensitivity and native validation obligations; define how to handle insufficient evidence without adopting the new policy.
+
+Next action: continue the design interview from Q21. After the frontier is resolved and the owner confirms shared understanding, explicitly select Matt to-spec (story), then to-tickets preview and approval, then implement-spec. No EA code, version metadata, story, implementation ticket, release or merge is authorized by this design record.
