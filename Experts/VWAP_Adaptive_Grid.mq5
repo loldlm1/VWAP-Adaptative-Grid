@@ -1,5 +1,5 @@
-#property version "0.020"
-#property description "VWAP Adaptive Grid v0.2.0 - integration candidate"
+#property version "0.030"
+#property description "VWAP Adaptive Grid v0.3.0 - integration candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
@@ -85,7 +85,7 @@ int OnInit()
    vg_research.Init(Research_Debug,_Symbol,g_config);
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                     (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
-   Print("VWAP Adaptive Grid v0.2.0 integration candidate; native QA pending.");
+   Print("VWAP Adaptive Grid v0.3.0 integration candidate; native QA pending.");
    return INIT_SUCCEEDED;
   }
 

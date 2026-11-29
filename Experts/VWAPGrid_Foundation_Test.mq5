@@ -1,4 +1,4 @@
-#property version "0.020"
+#property version "0.030"
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
@@ -634,6 +634,25 @@ void RiskPolicyScenarios()
          !out.initial_risk_known && out.risk_budget==0.0,"V5 migration preserves exit and does not invent normalized history");
    old.schema=4;
    Check(!VGMigrateBasketV5(old,out),"Incorrect binary version rejected");
+   old.schema=5; old.phase=VG_ACTIVE; old.identity=456;
+   old.plan.direction=VG_BUY; old.plan.start=2; old.plan.depth=2;
+   old.plan.invalidation_index=0; old.plan.ladder.count=4;
+   for(int i=0;i<4;i++) old.plan.ladder.prices[i]=90.0+5.0*i;
+   old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
+   old.executed=1; old.deepest=1; old.reached=1; old.filled_mask=1; old.member_count=1;
+   old.ids[0]=1234; old.volumes[0]=0.01; old.levels[0]=1;
+   old.loss_cap=15.0; old.profit_active=true; old.activation_route=VG_ACT_MONEY;
+   old.activation_ms=1000; old.profit_peak=40.0; old.trailing_armed=true; old.trail_stop=100.0;
+   old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
+   Check(VGMigrateBasketV5(old,out) && out.original_cap==15.0 && out.loss_cap==15.0 &&
+         out.profit_active && out.profit_peak==40.0 && out.sl_pending_ticket==1234 &&
+         out.sl_pending_stop==100.0 && !out.initial_risk_known,
+         "Active V5 migration preserves actual adaptive protection and cap");
+   out.planning_policy=RISK_NORMALIZED; out.initiation_equity=1000.0; out.risk_percent=2.0;
+   out.risk_budget=15.0; out.structural_max=2; out.initial_risk=12.0; out.initial_risk_known=true;
+   Check(VGValidateBasketRecord(out),"Normalized durable state preserves capped budget and initial risk");
+   out.risk_budget=20.0;
+   Check(!VGValidateBasketRecord(out),"Inconsistent persisted budget cannot authorize exposure");
   }
 
 class CVGTestPlanningMarket : public CVGPlanningMarket
@@ -695,6 +714,16 @@ void PlanningScenarios()
    c.live_count=0; c.executed=0; c.ledger_known=false;
    Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
          "Unknown ledger cannot authorize exposure");
+   c.ledger_known=true; c.account_volume=0.0; c.tick.ask=100.0; c.tick.bid=99.0;
+   cfg.max_levels=4; ladder.count=7;
+   for(int i=0;i<7;i++) ladder.prices[i]=60.0+10.0*i;
+   signal.pivot_index=4; signal.pivot=100.0;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth) &&
+         selected.plan.depth==4 && selected.visited==8 && selected.valued==8 &&
+         MathAbs(selected.loss-100.0)<1e-8,"All eight increasing prefixes and skipped paths are evaluated at depth four");
+   c.cost=50.0;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,10.5,false,all,selected,depth)==false,
+         "Nonzero prospective entry and exit costs can reject minimum exposure");
   }
 
 int OnInit()

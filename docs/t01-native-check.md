@@ -60,3 +60,9 @@ Owner reported successful compilation and passing runner at db4775e, and supplie
 ## Current baseline (v0.2.0)
 
 Use `git switch main` followed by `git pull --ff-only origin main`. The accepted source is 90e2250; the closeout is documentation only. The owner reported both EAs compile and the cumulative runner passes (122 expected assertions), and supplied both matched T08 smoke exports. Exact compiler output and native summary were not supplied. Repeat the current runner once (not a multi-day backtest) when qualifying further changes. Full parity, recovery and broker checks above remain outstanding; see validation.md. Use Demo/Tester only for development. No selected profitable preset or production readiness.
+
+## v0.3.0 integrated checkpoint — #21 / PR #29
+
+Use the design/risk-normalized-grid-planning branch. Compile both EAs; run the single cumulative foundation EA once, expected 144/144 passed, failures=0 (source assertion count, not observed). Provide actual compiler warnings and runner summary. No separate test EAs. First two matched exploratory XAUUSD runs: H8/H1/M3 and D1/H4/M15, RISK_NORMALIZED, Grid_Risk_Percent=2.0, ADAPTIVE, Profit_Lock_Percent=50, Research_Debug=true, all other settings and history matched to the prior March 2–5, 2026 observed sessions. Upload schema-3 CSV and tester reports with equity drawdown. Do not use Real.
+
+Separate required technical verification: legacy exact deal/request/SL traces for both exit policies and inactive risk percent, debug/visual/TF parity, optimization/runtime, native actual v4/v5 binary fixture migration, schema-6 restart/ownership, broker partial/unknown/reject/gap/stop/freeze, costs, margin and write failures, active dashboard. Static checks and deterministic struct migration cannot qualify real binary recovery.

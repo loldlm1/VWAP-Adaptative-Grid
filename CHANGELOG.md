@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — integration candidate (unreleased)
+
+- #22–#24: independent planning policy, immutable normalized budget and initial risk, schema-6 compatibility, deterministic bounded structural scenarios and live-exposure revalidation with existing monetary closure.
+- #25–#27: schema-3 risk events and R multiples, observational alternative-budget selection and RBR, cached Pandora risk display.
+- #28: static integrated review, native qualification and matched research protocol pending. No selected preset or release.
+
 ## 0.2.0 — experimental baseline (2026-11-29)
 
 - T08 / #20: bounded ADAPTIVE-only confirmed-progress closure and broker SL synchronization; largest remaining volume first, fresh executable quotes, conservative ambiguity/rejection handling and additional execution diagnostics. Owner-reported compilation and cumulative runner pass at 90e2250; matched smoke exports support reduced staggered execution.

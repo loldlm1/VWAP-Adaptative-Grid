@@ -25,7 +25,7 @@ struct VGPlanResult
   {
    VG_PLAN_STATUS status;
    VGPlan plan;
-   int expected,visited,rbr_count;
+   int expected,visited,valued,rbr_count;
    double next_volume,loss,margin,peak_lots,rbr;
    bool complete;
    string reason;
@@ -64,7 +64,8 @@ bool VGPlanningNet(CVGPlanningMarket &market,const VGPlanningContext &c,const VG
    for(int i=0;i<c.live_count;i++)
      {
       double p;
-      if(!VGValidNumber(c.live[i].swap) ||
+      if(!VGValidNumber(c.live[i].swap) || !VGValidNumber(c.live[i].volume) || c.live[i].volume<=0.0 ||
+         !VGValidNumber(c.live[i].price) ||
          !market.Profit(dir,c.live[i].volume,c.live[i].price,quote,p) || !VGValidNumber(p)) return false;
       net+=p+c.live[i].swap-c.live[i].volume*c.cost;
      }
@@ -87,8 +88,8 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
                     const int level,const double entry,const double budget,const double current_net,
                     const bool diagnostic,VGScenario &s,VGPlanResult &out);
 
-// RBR is observational only. Bound the search to the favorable real ladder;
-// unavailable BE is explicitly NA rather than an extrapolated guarantee.
+// RBR is observational only. Use a bounded favorable BE bracket and
+// verify the neighboring tick; unavailable projection is explicitly NA.
 double VGScenarioRBR(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPlan &plan,
                      const VGScenario &s,const double q)
   {
@@ -99,16 +100,26 @@ double VGScenarioRBR(CVGPlanningMarket &market,const VGPlanningContext &c,const 
    if(net>=0.0) return 0.0;
    if(!VGValidNumber(c.tick_size) || c.tick_size<=0.0) return EMPTY_VALUE;
    double lo=MathFloor(dir*q/c.tick_size);
-   double hi=MathFloor(dir*plan.ladder.prices[dir>0 ? plan.ladder.count-1 : 0]/c.tick_size);
+   double hi=MathMax(lo+1.0,MathCeil(dir*plan.ladder.prices[dir>0 ? plan.ladder.count-1 : 0]/c.tick_size));
    if(!VGValidNumber(lo) || !VGValidNumber(hi) || MathAbs(lo)>9e15 || MathAbs(hi)>9e15 || hi<=lo ||
-      !VGPlanningNet(market,c,plan.direction,s,dir*hi*c.tick_size,net) || net<0.0) return EMPTY_VALUE;
+      !VGPlanningNet(market,c,plan.direction,s,dir*hi*c.tick_size,net)) return EMPTY_VALUE;
+   double span=hi-lo;
+   for(int i=0;i<16 && net<0.0;i++)
+     {
+      hi+=span; span*=2.0;
+      if(!VGValidNumber(hi) || MathAbs(hi)>9e15 ||
+         !VGPlanningNet(market,c,plan.direction,s,dir*hi*c.tick_size,net)) return EMPTY_VALUE;
+     }
+   if(net<0.0) return EMPTY_VALUE;
    for(int i=0;i<64 && hi-lo>1.0;i++)
      {
       const double mid=MathFloor(lo+(hi-lo)*0.5);
       if(!VGPlanningNet(market,c,plan.direction,s,dir*mid*c.tick_size,net)) return EMPTY_VALUE;
       if(net>=0.0) hi=mid; else lo=mid;
      }
-   if(hi-lo>1.0 || !VGPlanningNet(market,c,plan.direction,s,dir*hi*c.tick_size,net) || net<0.0) return EMPTY_VALUE;
+   double previous;
+   if(hi-lo>1.0 || !VGPlanningNet(market,c,plan.direction,s,dir*hi*c.tick_size,net) || net<0.0 ||
+      !VGPlanningNet(market,c,plan.direction,s,dir*(hi-1.0)*c.tick_size,previous) || previous>=0.0) return EMPTY_VALUE;
    return MathMax(0.0,(hi*c.tick_size-dir*q)/den);
   }
 
@@ -155,6 +166,7 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
    if(!VGPlanningNet(market,c,plan.direction,s,invalid,net))
       return VGPlanningFail(out,VG_PLAN_INVALID,"INVALIDATION_PROJECTION_FAILED");
    const double loss=MathMax(0.0,-net);
+   out.valued++;
    out.loss=MathMax(out.loss,loss); out.margin=MathMax(out.margin,s.margin);
    double actual=0.0;
    for(int i=0;i<c.live_count;i++) actual+=c.live[i].volume;
@@ -213,7 +225,9 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
       !VGValidNumber(c.account_volume) || c.account_volume<0.0 ||
       !VGValidNumber(c.volume_limit) || c.volume_limit<0.0 ||
       !VGRoundVolumeUp(c.base,c.minimum,c.maximum,c.step,rounded) ||
-      c.base<=0.0 || MathAbs(rounded-c.base)>1e-9 || !c.ledger_known)
+      c.base<=0.0 || MathAbs(rounded-c.base)>1e-9 || !c.ledger_known ||
+      c.executed<0 || c.executed>=first_level || (first_level==1 && (c.live_count!=0 || c.executed!=0)) ||
+      (first_level>1 && (c.live_count<1 || c.executed<1)))
       return VGPlanningFail(out,VG_PLAN_INVALID,"INVALID_CONTEXT");
    if(!market.Filling()) return VGPlanningFail(out,VG_PLAN_CONSTRAINT,"FILLING_UNAVAILABLE");
    const double quote=(plan.direction==VG_BUY ? c.tick.bid : c.tick.ask);
