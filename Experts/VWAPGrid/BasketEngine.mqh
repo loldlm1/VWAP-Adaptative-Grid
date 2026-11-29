@@ -139,7 +139,7 @@ private:
    void Recovery(const string reason)
      {
       m_record.phase=VG_RECOVERY;
-      Save();
+      if(m_io_ok) Save();
       Status("RECOVERY REQUIRED: "+reason);
      }
 
@@ -258,7 +258,7 @@ private:
       return total;
      }
 
-   bool Preflight(const int first_level,const double actual_quote,double &candidate_volume,
+   bool Preflight(const MqlTick &tick,const int first_level,const double actual_quote,double &candidate_volume,
                   double &planned_loss,double &planned_margin)
      {
       candidate_volume=0.0;
@@ -272,10 +272,21 @@ private:
       const double volume_limit=SymbolInfoDouble(m_symbol,SYMBOL_VOLUME_LIMIT);
       const double free_margin=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
       const double invalidation=VGInvalidation(m_record.plan);
+      const double current_exit=(m_record.plan.direction==VG_BUY ? tick.bid : tick.ask);
+      const double spread=tick.ask-tick.bid;
+      double current_net;
+      if(!Project(current_exit,0.0,0.0,current_net) ||
+         !VGValidNumber(free_margin) || free_margin<0.0 || spread<0.0) return false;
       for(int level=first_level;level<=m_record.plan.depth;level++)
         {
          const double entry=(level==first_level ? actual_quote :
                             m_record.plan.ladder.prices[VGLevelIndex(m_record.plan,level)]);
+         MqlTick projected_tick=tick;
+         if(m_record.plan.direction==VG_BUY)
+           { projected_tick.ask=entry; projected_tick.bid=entry-spread; }
+         else
+           { projected_tick.bid=entry; projected_tick.ask=entry+spread; }
+         if(!VGStopValid(m_symbol,m_record.plan.direction,projected_tick,invalidation)) return false;
          double volume=m_base;
          if(level>1)
            {
@@ -304,6 +315,10 @@ private:
          double net;
          if(!SimNet(invalidation,volumes,entries,count,net) || !VGWithinLossCap(net,m_config.loss_cap))
             return false;
+         // Existing equity already includes live exposure; account for its
+         // projected incremental deterioration plus new margin, without
+         // assuming hedge credits or a guaranteed stop fill.
+         if(planned_margin+MathMax(0.0,current_net-net)>free_margin) return false;
          planned_loss=MathMax(planned_loss,MathMax(0.0,-net));
          if(m_record.executed+count<=m_config.fixed_tp_max &&
             !SimProfitableTarget(level,volumes,entries,count)) return false;
@@ -416,7 +431,9 @@ private:
       m_record.close_volume=leg.volume;
       m_record.close_order=0;
       // Even when storage is impaired, never issue a duplicate unknown close.
-      if(!Save()) { Status("CLOSING: persistence failure"); return; }
+      // A persistence failure blocks new exposure but must not prevent
+      // an emergency close of this positively owned, exact position ticket.
+      if(!Save()) Status("CLOSING: persistence unavailable; volatile close intent");
       OrderSend(req,res);
       m_record.close_order=res.order;
       if(VGDefiniteReject(res.retcode) && res.deal==0 && res.order==0)
@@ -556,7 +573,14 @@ public:
          m_path=StringFormat("VWAPGrid_%I64d_%I64u_%I64u.bin",AccountInfoInteger(ACCOUNT_LOGIN),config.magic,Hash(key));
          m_lock=FileOpen(m_path+".lock",FILE_COMMON|FILE_BIN|FILE_READ|FILE_WRITE);
          if(m_lock==INVALID_HANDLE) { Status("Ownership lock unavailable"); return false; }
-         if(!Load()) { Recovery("stored basket unreadable"); }
+         if(!Load())
+           {
+            // Preserve an unreadable record for recovery; never replace it
+            // with a guessed basket or allow new exposure.
+            m_io_ok=false;
+            m_record.phase=VG_RECOVERY;
+            Status("RECOVERY REQUIRED: stored basket unreadable");
+           }
         }
       m_cost_known=VGEstimateCost(symbol,TimeCurrent(),m_cost);
       return true;
@@ -569,6 +593,7 @@ public:
 
    void TradeChanged() { m_dirty=true; }
    string State() { return m_status; }
+   VG_DIRECTION Direction() { return m_record.phase==VG_FLAT ? VG_NEUTRAL : m_record.plan.direction; }
    bool Flat() { return m_record.phase==VG_FLAT && m_io_ok; }
 
    // Protection/reconciliation runs even when market data are unavailable.
@@ -617,7 +642,7 @@ public:
       const double quote=(plan.direction==VG_BUY ? tick.bid : tick.ask);
       if(VGBoundaryReached(plan,quote)) { Status("ENTRY BLOCKED: gap at invalidation"); return; }
       double volume,loss,margin;
-      if(!Preflight(1,signal.quote,volume,loss,margin))
+      if(!Preflight(tick,1,signal.quote,volume,loss,margin))
         { Status("ENTRY BLOCKED: full plan infeasible (cost/TP/recovery/margin/loss)"); return; }
       if(!MQLInfoInteger(MQL_OPTIMIZATION))
          PrintFormat("VWAP Grid: planned depth=%d loss=%.2f margin=%.2f costs=%s",
@@ -653,7 +678,7 @@ public:
       if(level==0) return;
       if(VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? tick.bid : tick.ask)) return;
       double volume,loss,margin;
-      if(!Preflight(level,quote,volume,loss,margin))
+      if(!Preflight(tick,level,quote,volume,loss,margin))
         { Status("ADDITION BLOCKED: remaining plan infeasible"); return; }
       if(!MQLInfoInteger(MQL_OPTIMIZATION))
          PrintFormat("VWAP Grid: level=%d volume=%.8f planned loss=%.2f margin=%.2f costs=%s",
