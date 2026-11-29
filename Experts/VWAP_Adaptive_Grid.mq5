@@ -1,9 +1,10 @@
 #property version "0.010"
-#property description "VWAP Adaptive Grid - adaptive basket development slice"
+#property description "VWAP Adaptive Grid v0.1.0 - integration candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
+#include "VWAPGrid\Dashboard.mqh"
 
 input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
 input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
@@ -28,7 +29,7 @@ CVGEntrySignals g_signals;
 CVGBasketEngine g_basket;
 CVGMarketRegime g_regime;
 string g_last_status="";
-bool g_diagnostic_ui=false;
+CVGDashboard g_dashboard;
 
 int OnInit()
   {
@@ -63,11 +64,28 @@ int OnInit()
    g_regime.Init(g_config);
    g_signals.Reset();
    g_last_status="";
-   g_diagnostic_ui=Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
-                  (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE));
    if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
-   Print("VWAP Grid development: adaptive basket with directional regime and pressure trailing; recovery/dashboard QA pending. Tester/Demo QA only.");
+   g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
+                    (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
+   Print("VWAP Adaptive Grid v0.1.0 integration candidate; native QA pending.");
    return INIT_SUCCEEDED;
+  }
+
+void RenderDashboard(const MqlTick &tick,const VGVWAPSnapshot &macro,
+                     const VGVWAPSnapshot &micro,const VGPivotLadder &ladder,
+                     const string signal_status)
+  {
+   if(!g_dashboard.Due(tick.time)) return;
+   VGBasketView basket;
+   g_basket.View(basket);
+   const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
+   const VG_DIRECTION direction=(macro.valid ?
+      (midpoint>macro.value ? VG_BUY : (midpoint<macro.value ? VG_SELL : VG_NEUTRAL)) : VG_NEUTRAL);
+   const VG_DIRECTION relevant=basket.active ? basket.plan.direction : direction;
+   VGRegimeDecision regime;
+   g_regime.Snapshot(relevant,regime);
+   g_dashboard.Render(tick.time,macro,micro,ladder,basket,direction,regime,
+                      g_regime.State(relevant),Standard_Deviation,signal_status);
   }
 
 void OnTick()
@@ -79,6 +97,8 @@ void OnTick()
    if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask)) return;
    const bool can_start=g_basket.Manage(tick);
    g_regime.Refresh(_Symbol,tick.time);
+   g_basket.ObserveRegime(g_regime.State(g_basket.Direction())=="FREEZE");
+   ZeroMemory(macro); ZeroMemory(micro); ZeroMemory(ladder);
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset();
@@ -90,7 +110,7 @@ void OnTick()
          g_last_status="MARKET DATA UNAVAILABLE";
          Print("VWAP Grid: ",g_last_status);
         }
-      if(g_diagnostic_ui) Comment("VWAP Adaptive Grid | Development\nMARKET DATA UNAVAILABLE\nProtection remains active");
+      RenderDashboard(tick,macro,micro,ladder,g_last_status);
       return;
      }
 
@@ -109,24 +129,21 @@ void OnTick()
                   signal.pivot_index>=0 ? DoubleToString(signal.pivot,_Digits) : "n/a",
                   signal.pivot_index>=0 ? DoubleToString(signal.quote,_Digits) : "n/a");
    g_last_status=signal.reason;
-   if(g_diagnostic_ui)
-      Comment("VWAP Adaptive Grid | Development\n",
-              "Macro VWAP: ",DoubleToString(macro.value,_Digits),"\n",
-              "Micro VWAP: ",DoubleToString(micro.value,_Digits),"\n",
-              "Upper: ",DoubleToString(micro.value+Standard_Deviation*micro.sigma,_Digits),
-              "  Lower: ",DoubleToString(micro.value-Standard_Deviation*micro.sigma,_Digits),"\n",
-              "Pivots: ",IntegerToString(ladder.count)," | ",signal.reason,
-              "\nBasket: ",g_basket.State()," | BUY ",g_regime.State(VG_BUY),
-              " | SELL ",g_regime.State(VG_SELL));
+   RenderDashboard(tick,macro,micro,ladder,g_last_status);
   }
 
 void OnDeinit(const int reason)
   {
    g_basket.Shutdown();
-   if(g_diagnostic_ui) Comment("");
+   g_dashboard.Shutdown();
   }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result)
   {
    g_basket.TradeChanged();
+  }
+
+void OnChartEvent(const int id,const long &lparam,const double &dparam,const string &sparam)
+  {
+   g_dashboard.Event(id,sparam);
   }
