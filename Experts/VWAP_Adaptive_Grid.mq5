@@ -216,7 +216,12 @@ void OnTick()
    g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,
                       can_start && g_regime.Allowed(macro_direction),signal);
    g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
-   if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder,micro);
+   if(can_start && signal.direction!=VG_NEUTRAL)
+     {
+      VGRegimeDecision context; ZeroMemory(context);
+      if(vg_research.Enabled()) g_regime.Snapshot(signal.direction,context);
+      g_basket.Start(tick,signal,ladder,micro,context);
+     }
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
