@@ -68,3 +68,6 @@
 - **Fill subsequence:** An increasing sequence of potentially executed grid levels starting at L1, which can omit intermediate levels or terminate before the planned depth.
 - **Risk utilization:** Projected basket loss divided by its effective risk budget; a diagnostic measure, not a target to maximize.
 - **Projected risk overrun:** An estimated loss at the frozen invalidation exceeding the effective budget, distinct from an observed net loss reaching the reactive closing threshold.
+- **Scenario envelope:** The worst projected loss and associated feasibility constraints across the modeled fill subsequences of a candidate, including incomplete prefixes; not a statistical confidence interval or guaranteed loss bound.
+- **Remaining-plan feasibility:** Ability of the proposed next addition and every modeled subsequent fill subsequence to meet the frozen plan's recovery, budget and execution constraints using reconciled exposure.
+- **Planning Candidate Research:** Observational comparison of prospective grid plans at a common entry opportunity, recording modeled feasibility and diagnostics without simulating their full trading lifecycles.
