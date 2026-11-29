@@ -30,3 +30,7 @@
 - **Hybrid protection:** Broker-side per-position SL protection combined with EA-managed tick-level basket exits.
 - **Recovery Required:** An operational state in which an existing basket cannot be reconciled with certainty; new exposure is blocked and known protections are preserved.
 - **Planned loss:** Estimated net basket loss at frozen invalidation under the projected sequence of fills, not a guaranteed loss bound.
+
+- **Fresh crossing:** A new executable quote touch or traversal of a pivot between valid consecutive ticks, not a previously consumed or stale signal.
+- **Provisional cost estimate:** Basket cost projection that explicitly omits unknown charges until relevant observations become available; not a verified net BE.
+- **Monetary loss cap:** Optional account-currency threshold for preventive basket planning and reactive closure of that basket.
