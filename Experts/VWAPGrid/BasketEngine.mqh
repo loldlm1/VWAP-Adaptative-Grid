@@ -78,7 +78,7 @@ private:
    void ResetRecord()
      {
       ZeroMemory(m_record);
-      m_record.schema=6;
+      m_record.schema=7;
       m_record.exit_policy=STRUCTURAL;
       m_record.profit_lock_percent=50.0;
       m_record.trail_reached=-1;
@@ -124,6 +124,13 @@ private:
       bool valid=false,legacy=false;
       if(size==sizeof(stored))
          valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
+      else if(size==sizeof(VGBasketRecordV6))
+        {
+         VGBasketRecordV6 old6;
+         ZeroMemory(old6);
+         if(FileReadStruct(handle,old6)==sizeof(old6))
+           { valid=VGMigrateBasketV6(old6,stored); legacy=valid; }
+        }
       else if(size==sizeof(VGBasketRecordV5))
         {
          VGBasketRecordV5 old5;
@@ -813,6 +820,7 @@ private:
 
    bool SendEntry(const MqlTick &tick,const int level,const double volume)
      {
+      if(!VGLevelSelected(m_record.plan,level)) return ResearchReject("EXCLUDED_ENTRY",level);
       if(!m_io_ok || !VGTradeAllowed() || OwnOrders() || m_record.pending_level>0) return ResearchReject("ENTRY_PERMISSION_OR_PENDING",level);
       const double stop=VGInvalidation(m_record.plan);
       if(!VGStopValid(m_symbol,m_record.plan.direction,tick,stop))
@@ -1725,6 +1733,7 @@ public:
       m_record.loss_cap=(normalized ? budget : m_config.loss_cap);
       m_record.original_cap=m_config.loss_cap;
       m_record.planning_policy=m_config.planning_policy;
+      m_record.requested_policy=m_config.planning_policy;
       m_record.initiation_equity=equity;
       m_record.risk_percent=(normalized ? m_config.grid_risk_percent : 0.0);
       m_record.risk_budget=budget;
@@ -1813,7 +1822,7 @@ public:
       m_was_frozen=frozen;
       if(frozen)
          for(int i=m_record.deepest+1;i<=m_record.reached && i<=m_record.plan.depth;i++)
-            if((m_record.filled_mask&(1<<(i-1)))==0) m_record.missed_mask|=1<<(i-1);
+            if(VGLevelSelected(m_record.plan,i) && (m_record.filled_mask&(1<<(i-1)))==0) m_record.missed_mask|=1<<(i-1);
      }
 
    // Rendering receives a copy; no trading decision reads this view.

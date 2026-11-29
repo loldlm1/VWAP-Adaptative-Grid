@@ -65,7 +65,9 @@ bool VGAligned(const ENUM_TIMEFRAMES inner,const ENUM_TIMEFRAMES outer)
    return b%a==0 && 86400%b==0;
   }
 
-enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1 };
+enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1, RECOVERY_EFFICIENT=2 };
+enum VG_GEOMETRY_RULE { RECOVERY_FIRST=0, SPACING_FIRST=1, COVERAGE_FIRST=2 };
+enum VG_GEOMETRY_FALLBACK { VG_GEOMETRY_NONE=0, VG_GEOMETRY_VOLATILITY=1, VG_GEOMETRY_METRICS=2 };
 
 bool VGRiskBudget(const double equity,const double percent,const double absolute_cap,double &budget)
   {

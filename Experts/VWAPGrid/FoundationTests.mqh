@@ -313,7 +313,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=6; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=7; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -373,7 +373,7 @@ void ExitPolicyStateScenarios()
    old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
    old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==6 && migrated.exit_policy==STRUCTURAL &&
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==7 && migrated.exit_policy==STRUCTURAL &&
          migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
          migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
          migrated.sl_pending_stop==100.0 && !migrated.profit_active,
@@ -640,7 +640,7 @@ void RiskPolicyScenarios()
    VGBasketRecordV5 old; ZeroMemory(old);
    old.schema=5; old.phase=VG_FLAT; old.exit_policy=ADAPTIVE; old.profit_lock_percent=25.0;
    VGBasketRecord out;
-   Check(VGMigrateBasketV5(old,out) && out.schema==6 && out.planning_policy==LEGACY_PLAN &&
+   Check(VGMigrateBasketV5(old,out) && out.schema==7 && out.planning_policy==LEGACY_PLAN &&
          out.exit_policy==ADAPTIVE && out.profit_lock_percent==25.0 &&
          !out.initial_risk_known && out.risk_budget==0.0,"V5 migration preserves exit and does not invent normalized history");
    old.schema=4;
@@ -659,7 +659,7 @@ void RiskPolicyScenarios()
          out.profit_active && out.profit_peak==40.0 && out.sl_pending_ticket==1234 &&
          out.sl_pending_stop==100.0 && !out.initial_risk_known,
          "Active V5 migration preserves actual adaptive protection and cap");
-   out.planning_policy=RISK_NORMALIZED; out.initiation_equity=1000.0; out.risk_percent=2.0;
+   out.planning_policy=RISK_NORMALIZED; out.requested_policy=RISK_NORMALIZED; out.initiation_equity=1000.0; out.risk_percent=2.0;
    out.risk_budget=15.0; out.structural_max=2; out.initial_risk=12.0; out.initial_risk_known=true;
    Check(VGValidateBasketRecord(out),"Normalized durable state preserves capped budget and initial risk");
    out.risk_budget=20.0;
@@ -737,6 +737,50 @@ void PlanningScenarios()
          "Nonzero prospective entry and exit costs can reject minimum exposure");
   }
 
+// --- Frozen geometry and historical migration ---
+void FrozenGeometryScenarios()
+  {
+   VGPivotLadder ladder; VGClearLadder(ladder); ladder.count=9;
+   for(int i=0;i<9;i++) ladder.prices[i]=60.0+5.0*i;
+   VGConfig cfg; ZeroMemory(cfg); cfg.max_levels=3; cfg.fixed_tp_max=2;
+   cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY;
+   signal.pivot_index=6; signal.pivot=90.0;
+   VGPlan p;
+   Check(VGBuildGeometry(ladder,signal,cfg,21,p) && p.depth==5 &&
+         VGPlannedCount(p)==3 && VGInvalidation(p)==65.0,
+         "Sparse BUY geometry P1 P3 P5 has three entries and original P6 invalidation");
+   Check(!VGLevelSelected(p,2) && VGLevelSelected(p,3) && !VGLevelSelected(p,4) &&
+         VGRecoveryIndex(p,5,2)==4,"Excluded pivots remain structural recovery references");
+   Check(VGReachedDepth(p,75.0)==4 && VGSelectCrossedAddition(p,1,90.0,75.0)==3,
+         "Pressure reaches excluded P4 but crossing chooses selected P3");
+   Check(VGSelectCrossedAddition(p,1,90.0,70.0)==5 &&
+         VGSelectCrossedAddition(p,5,70.0,85.0)==0,"Gap chooses deepest selected entry and retires shallower levels");
+   Check(!VGBuildGeometry(ladder,signal,cfg,20,p),"Geometry missing initial entry rejected");
+   Check(!VGBuildGeometry(ladder,signal,cfg,85,p),"Geometry exceeding selected count rejected");
+   signal.direction=VG_SELL; signal.pivot_index=2; signal.pivot=70.0;
+   Check(VGBuildGeometry(ladder,signal,cfg,21,p) && VGInvalidation(p)==95.0 &&
+         VGReachedDepth(p,85.0)==4 && VGSelectCrossedAddition(p,1,70.0,90.0)==5,
+         "Sparse SELL geometry mirrors BUY");
+   VGBasketRecordV6 old; ZeroMemory(old);
+   old.schema=6; old.phase=VG_ACTIVE; old.identity=7;
+   old.plan.ladder=ladder; old.plan.direction=VG_BUY; old.plan.start=6;
+   old.plan.depth=3; old.plan.invalidation_index=3;
+   old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
+   old.trail_reached=-1; old.executed=1; old.deepest=1; old.reached=1;
+   old.filled_mask=1; old.member_count=1; old.ids[0]=42; old.levels[0]=1; old.volumes[0]=0.01;
+   old.planning_policy=RISK_NORMALIZED; old.initiation_equity=1000.0; old.risk_percent=2.0;
+   old.loss_cap=20.0; old.risk_budget=20.0; old.initial_risk=15.0;
+   old.initial_risk_known=true; old.structural_max=3;
+   VGBasketRecord migrated;
+   Check(VGMigrateBasketV6(old,migrated) && migrated.schema==7 &&
+         migrated.requested_policy==RISK_NORMALIZED && VGPlanMask(migrated.plan)==7 &&
+         migrated.risk_budget==20.0 && !migrated.geometry_metrics_known && migrated.ids[0]==42,
+         "V6 migration retains contiguous selection and normalized budget without invented metrics");
+   migrated.plan.selected_mask=5;
+   Check(!VGValidateBasketRecord(migrated),"Original policy rejects sparse persisted geometry");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
@@ -764,6 +808,7 @@ int VGRunFoundationTests()
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
          "Shortfall cannot invent missing protection or become negative");
    ResearchScenarios();
+   FrozenGeometryScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
