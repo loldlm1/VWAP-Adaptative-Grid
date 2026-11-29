@@ -67,7 +67,7 @@ private:
    void ResetRecord()
      {
       ZeroMemory(m_record);
-      m_record.schema=5;
+      m_record.schema=6;
       m_record.exit_policy=STRUCTURAL;
       m_record.profit_lock_percent=50.0;
       m_record.trail_reached=-1;
@@ -110,6 +110,13 @@ private:
       bool valid=false,legacy=false;
       if(size==sizeof(stored))
          valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
+      else if(size==sizeof(VGBasketRecordV5))
+        {
+         VGBasketRecordV5 old5;
+         ZeroMemory(old5);
+         if(FileReadStruct(handle,old5)==sizeof(old5))
+           { valid=VGMigrateBasketV5(old5,stored); legacy=valid; }
+        }
       else
         {
          VGBasketRecordV4 old;
@@ -1503,6 +1510,8 @@ public:
          "direction="+IntegerToString((int)signal.direction)+";pivot="+VGRNum(signal.pivot)+";quote="+VGRNum(signal.quote));
       if(!Flat() || signal.direction==VG_NEUTRAL || !VGTradeAllowed() || OwnOrders())
         { if(vg_research.Enabled()) vg_research.Event("INITIAL_REJECT",0,1,"NOT_FLAT_OR_PERMISSION"); return; }
+      if(m_config.planning_policy==RISK_NORMALIZED)
+        { Status("ENTRY BLOCKED: normalized lifecycle not integrated"); return; }
       VGPlan plan;
       if(!VGBuildPlan(ladder,signal,m_config,plan)) { Status("ENTRY BLOCKED: insufficient real pivots"); return; }
       if(vg_research.Enabled()) vg_research.Event("STRUCTURAL_PLAN",0,1,
@@ -1517,6 +1526,9 @@ public:
       m_record.recovery_offset=m_config.recovery_offset;
       m_record.trailing_offset=m_config.trailing_offset;
       m_record.loss_cap=m_config.loss_cap;
+      m_record.original_cap=m_config.loss_cap;
+      m_record.planning_policy=LEGACY_PLAN;
+      m_record.structural_max=plan.depth;
       m_record.base_lot=m_base;
       m_record.macro_tf=m_config.macro_tf; m_record.pivot_tf=m_config.pivot_tf;
       m_record.micro_tf=m_config.micro_tf; m_record.regime_filter=m_config.regime_filter;
@@ -1530,6 +1542,7 @@ public:
          PrintFormat("VWAP Grid: planned depth=%d loss=%.2f margin=%.2f costs=%s",
                      plan.depth,loss,margin,m_cost_known ? "estimated" : "provisional");
       m_record.planned_loss=loss; m_record.planned_margin=margin;
+      m_record.initial_risk=loss; m_record.initial_risk_known=true; m_record.initial_cost_known=m_cost_known;
       m_sequence++;
       m_record.identity=(long)tick.time_msc+m_sequence;
       m_record.phase=VG_OPENING;

@@ -305,7 +305,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=5; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=6; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -365,7 +365,7 @@ void ExitPolicyStateScenarios()
    old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
    old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==5 && migrated.exit_policy==STRUCTURAL &&
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==6 && migrated.exit_policy==STRUCTURAL &&
          migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
          migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
          migrated.sl_pending_stop==100.0 && !migrated.profit_active,
@@ -618,6 +618,23 @@ void ExecutionScenarios()
          "Unconfirmed or rejected SL cannot advance the burst");
   }
 
+void RiskPolicyScenarios()
+  {
+   double b;
+   Check(VGRiskBudget(1000.0,2.0,0.0,b) && b==20.0,"Normalized budget uses initiation equity");
+   Check(VGRiskBudget(1000.0,4.0,15.0,b) && b==15.0,"Absolute cap constrains normalized budget");
+   Check(!VGRiskBudget(0.0,2.0,0.0,b) && !VGRiskBudget(1000.0,100.0,0.0,b) &&
+         !VGRiskBudget(1000.0,EMPTY_VALUE,0.0,b),"Invalid equity or percent cannot authorize risk");
+   VGBasketRecordV5 old; ZeroMemory(old);
+   old.schema=5; old.phase=VG_FLAT; old.exit_policy=ADAPTIVE; old.profit_lock_percent=25.0;
+   VGBasketRecord out;
+   Check(VGMigrateBasketV5(old,out) && out.schema==6 && out.planning_policy==LEGACY_PLAN &&
+         out.exit_policy==ADAPTIVE && out.profit_lock_percent==25.0 &&
+         !out.initial_risk_known && out.risk_budget==0.0,"V5 migration preserves exit and does not invent normalized history");
+   old.schema=4;
+   Check(!VGMigrateBasketV5(old,out),"Incorrect binary version rejected");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -634,6 +651,7 @@ int OnInit()
    HybridExitScenarios();
    ShadowExitScenarios();
    ExecutionScenarios();
+   RiskPolicyScenarios();
    Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
          "Shortfall cannot invent missing protection or become negative");

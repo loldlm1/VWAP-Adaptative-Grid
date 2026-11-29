@@ -25,6 +25,8 @@ input bool Show_Visuals=true;
 input bool Research_Debug=false;
 input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
 input double Profit_Lock_Percent=50.0;
+input VG_PLANNING_POLICY Planning_Policy=LEGACY_PLAN;
+input double Grid_Risk_Percent=2.0;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -60,6 +62,8 @@ int OnInit()
    g_config.show_visuals=Show_Visuals;
    g_config.exit_policy=Exit_Policy;
    g_config.profit_lock_percent=Profit_Lock_Percent;
+   g_config.planning_policy=Planning_Policy;
+   g_config.grid_risk_percent=Grid_Risk_Percent;
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
