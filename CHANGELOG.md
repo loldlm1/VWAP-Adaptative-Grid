@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 — experimental baseline (2026-11-29)
+
+- #30: compact flat and grouped active Pandora panel, independent panel-only palette and read-only Info/Main diagnostics; chart/strategy unchanged. #31: first normalized smoke audit, structural/budget/invalid-context rejection diagnosis and research next steps; native visual and operational gates remain pending.
+
+- Native compiler cleanup: explicitly zero-initialize the planning context before conditional population; use 1.030 for compiler metadata only, preserving project/research version 0.3.0.
+
+- #22–#24: independent planning policy, immutable normalized budget and initial risk, schema-6 compatibility, deterministic bounded structural scenarios and live-exposure revalidation with existing monetary closure.
+- #25–#27: schema-3 risk events and R multiples, observational alternative-budget selection and RBR, cached Pandora risk display.
+- #28: owner-reported native compilation and 144/144 cumulative checks, compact FLAT screenshot, ten exploratory policy/profile runs and exact shared LEGACY/ADAPTIVE control traces; two observed budget exits, one realized budget breach. Owner authorized experimental closeout with outstanding operational, parity, migration, equity, OOS and independent-review evidence explicitly deferred. No selected preset or release.
+
 ## 0.2.0 — experimental baseline (2026-11-29)
 
 - T08 / #20: bounded ADAPTIVE-only confirmed-progress closure and broker SL synchronization; largest remaining volume first, fresh executable quotes, conservative ambiguity/rejection handling and additional execution diagnostics. Owner-reported compilation and cumulative runner pass at 90e2250; matched smoke exports support reduced staggered execution.

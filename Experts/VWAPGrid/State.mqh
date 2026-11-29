@@ -65,6 +65,19 @@ bool VGAligned(const ENUM_TIMEFRAMES inner,const ENUM_TIMEFRAMES outer)
    return b%a==0 && 86400%b==0;
   }
 
+enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1 };
+
+bool VGRiskBudget(const double equity,const double percent,const double absolute_cap,double &budget)
+  {
+   budget=EMPTY_VALUE;
+   if(!VGValidNumber(equity) || equity<=0.0 || !VGValidNumber(percent) ||
+      percent<=0.0 || percent>=100.0 || !VGValidNumber(absolute_cap) || absolute_cap<0.0) return false;
+   const double raw=equity*(percent/100.0);
+   if(!VGValidNumber(raw) || raw<=0.0) return false;
+   budget=(absolute_cap>0.0 ? MathMin(raw,absolute_cap) : raw);
+   return true;
+  }
+
 enum VG_EXIT_POLICY { STRUCTURAL=0, ADAPTIVE=1 };
 enum VG_ACTIVATION_ROUTE { VG_ACT_NONE=0, VG_ACT_MONEY=1, VG_ACT_STRUCTURE=2 };
 
@@ -88,6 +101,8 @@ struct VGConfig
    bool            show_visuals;
    VG_EXIT_POLICY  exit_policy;
    double          profit_lock_percent;
+   VG_PLANNING_POLICY planning_policy;
+   double          grid_risk_percent;
   };
 
 bool VGValidateConfig(const VGConfig &c,string &reason)
@@ -113,6 +128,11 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
    else if(c.exit_policy==ADAPTIVE && (!VGValidNumber(c.profit_lock_percent) ||
            c.profit_lock_percent<=0.0 || c.profit_lock_percent>=100.0))
       reason="Profit_Lock_Percent must be strictly between 0 and 100";
+   else if(c.planning_policy!=LEGACY_PLAN && c.planning_policy!=RISK_NORMALIZED)
+      reason="Invalid Planning_Policy";
+   else if(c.planning_policy==RISK_NORMALIZED && (!VGValidNumber(c.grid_risk_percent) ||
+           c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))
+      reason="Grid_Risk_Percent must be strictly between 0 and 100";
    return reason=="";
   }
 

@@ -1,10 +1,11 @@
-#property version "0.020"
+#property version "1.030"
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
 #include "VWAPGrid\Research.mqh"
 #include "VWAPGrid\ExitPolicy.mqh"
 #include "VWAPGrid\Execution.mqh"
+#include "VWAPGrid\Planning.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -305,7 +306,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=5; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=6; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -365,7 +366,7 @@ void ExitPolicyStateScenarios()
    old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
    old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==5 && migrated.exit_policy==STRUCTURAL &&
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==6 && migrated.exit_policy==STRUCTURAL &&
          migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
          migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
          migrated.sl_pending_stop==100.0 && !migrated.profit_active,
@@ -618,6 +619,113 @@ void ExecutionScenarios()
          "Unconfirmed or rejected SL cannot advance the burst");
   }
 
+void RiskPolicyScenarios()
+  {
+   double b;
+   Check(VGRiskBudget(1000.0,2.0,0.0,b) && b==20.0,"Normalized budget uses initiation equity");
+   Check(VGRiskBudget(1000.0,4.0,15.0,b) && b==15.0,"Absolute cap constrains normalized budget");
+   Check(!VGRiskBudget(0.0,2.0,0.0,b) && !VGRiskBudget(1000.0,100.0,0.0,b) &&
+         !VGRiskBudget(1000.0,EMPTY_VALUE,0.0,b),"Invalid equity or percent cannot authorize risk");
+   VGBasketRecordV5 old; ZeroMemory(old);
+   old.schema=5; old.phase=VG_FLAT; old.exit_policy=ADAPTIVE; old.profit_lock_percent=25.0;
+   VGBasketRecord out;
+   Check(VGMigrateBasketV5(old,out) && out.schema==6 && out.planning_policy==LEGACY_PLAN &&
+         out.exit_policy==ADAPTIVE && out.profit_lock_percent==25.0 &&
+         !out.initial_risk_known && out.risk_budget==0.0,"V5 migration preserves exit and does not invent normalized history");
+   old.schema=4;
+   Check(!VGMigrateBasketV5(old,out),"Incorrect binary version rejected");
+   old.schema=5; old.phase=VG_ACTIVE; old.identity=456;
+   old.plan.direction=VG_BUY; old.plan.start=2; old.plan.depth=2;
+   old.plan.invalidation_index=0; old.plan.ladder.count=4;
+   for(int i=0;i<4;i++) old.plan.ladder.prices[i]=90.0+5.0*i;
+   old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
+   old.executed=1; old.deepest=1; old.reached=1; old.filled_mask=1; old.member_count=1;
+   old.ids[0]=1234; old.volumes[0]=0.01; old.levels[0]=1;
+   old.loss_cap=15.0; old.profit_active=true; old.activation_route=VG_ACT_MONEY;
+   old.activation_ms=1000; old.profit_peak=40.0; old.trailing_armed=true; old.trail_stop=100.0;
+   old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
+   Check(VGMigrateBasketV5(old,out) && out.original_cap==15.0 && out.loss_cap==15.0 &&
+         out.profit_active && out.profit_peak==40.0 && out.sl_pending_ticket==1234 &&
+         out.sl_pending_stop==100.0 && !out.initial_risk_known,
+         "Active V5 migration preserves actual adaptive protection and cap");
+   out.planning_policy=RISK_NORMALIZED; out.initiation_equity=1000.0; out.risk_percent=2.0;
+   out.risk_budget=15.0; out.structural_max=2; out.initial_risk=12.0; out.initial_risk_known=true;
+   Check(VGValidateBasketRecord(out),"Normalized durable state preserves capped budget and initial risk");
+   out.risk_budget=20.0;
+   Check(!VGValidateBasketRecord(out),"Inconsistent persisted budget cannot authorize exposure");
+  }
+
+class CVGTestPlanningMarket : public CVGPlanningMarket
+  {
+public:
+   virtual bool Profit(const VG_DIRECTION dir,const double lots,const double entry,const double price,double &net)
+     { net=(double)dir*(price-entry)*lots*100.0; return VGValidNumber(net); }
+   virtual bool Margin(const VG_DIRECTION dir,const double lots,const double entry,double &value)
+     { value=lots*100.0; return true; }
+   virtual bool Stop(const VG_DIRECTION dir,const MqlTick &tick,const double price)
+     { return (dir==VG_BUY ? tick.bid-price : price-tick.ask)>=1.0; }
+   virtual bool Filling() { return true; }
+  };
+
+void PlanningScenarios()
+  {
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100.0; c.tick.bid=99.0; c.free_margin=1000.0; c.ledger_known=true;
+   c.fixed_max=2; c.recovery_offset=2; c.tick_size=1.0;
+   VGConfig cfg; ZeroMemory(cfg); cfg.max_levels=2; cfg.fixed_tp_max=2;
+   cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGPivotLadder ladder; VGClearLadder(ladder); ladder.count=5;
+   for(int i=0;i<5;i++) ladder.prices[i]=80.0+10.0*i;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=2; signal.pivot=100.0;
+   VGPlanResult all[VG_MAX_PIVOTS],selected; int depth;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,20.0,false,all,selected,depth) &&
+         depth==2 && selected.plan.depth==1 && MathAbs(selected.loss-10.0)<1e-8 &&
+         all[1].status==VG_PLAN_BUDGET,"Budget selects shallower real structural candidate");
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,30.0,false,all,selected,depth) &&
+         selected.plan.depth==2 && selected.visited==2 && selected.complete &&
+         MathAbs(selected.loss-30.0)<1e-8,"Exact budget allows complete two-level envelope");
+   Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,9.0,false,all,selected,depth),
+         "No candidate fits a budget smaller than minimum exposure");
+   signal.direction=VG_SELL; c.tick.bid=100.0; c.tick.ask=101.0;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,30.0,false,all,selected,depth) &&
+         selected.plan.depth==2 && MathAbs(selected.loss-30.0)<1e-8,"SELL mirrors BUY envelope");
+   signal.direction=VG_BUY; c.tick.ask=100.0; c.tick.bid=99.0;
+   VGSelectRiskPlan(market,c,ladder,signal,cfg,0.0,true,all,selected,depth);
+   Check(VGCounterfactualDepth(all,20.0)==1 && VGCounterfactualDepth(all,30.0)==2,
+         "Complete counterfactual coverage classifies both budgets without a pruned maximum");
+   Check(all[0].rbr_count==1 && MathAbs(all[0].rbr-1.0/9.0)<1e-8,
+         "Recovery burden uses executable closing quote and real invalidation");
+   c.free_margin=5.0;
+   Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
+         "Funding can reject a risk-affordable candidate");
+   c.free_margin=1000.0;
+   signal.direction=VG_BUY; c.tick.ask=100.0; c.tick.bid=99.0;
+   VGPlan p; VGBuildPlan(ladder,signal,cfg,p);
+   c.live_count=1; c.executed=1; c.live[0].price=100.0; c.live[0].volume=0.01;
+   c.tick.ask=90.0; c.tick.bid=89.0; c.account_volume=0.01;
+   Check(VGEvaluatePlan(market,c,p,2,30.0,false,selected) && selected.visited==1 &&
+         MathAbs(selected.loss-30.0)<1e-8 && MathAbs(selected.next_volume-0.01)<1e-9,
+         "Remaining suffix uses actual first fill and executable next quote");
+   c.live[0].price=105.0;
+   Check(!VGEvaluatePlan(market,c,p,2,20.0,false,selected) &&
+         selected.reason=="EXPOSURE_RISK_OVERRUN","Existing overrun blocks new exposure before scenario expansion");
+   c.live_count=0; c.executed=0; c.ledger_known=false;
+   Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
+         "Unknown ledger cannot authorize exposure");
+   c.ledger_known=true; c.account_volume=0.0; c.tick.ask=100.0; c.tick.bid=99.0;
+   cfg.max_levels=4; ladder.count=7;
+   for(int i=0;i<7;i++) ladder.prices[i]=60.0+10.0*i;
+   signal.pivot_index=4; signal.pivot=100.0;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth) &&
+         selected.plan.depth==4 && selected.visited==8 && selected.valued==8 &&
+         MathAbs(selected.loss-100.0)<1e-8,"All eight increasing prefixes and skipped paths are evaluated at depth four");
+   c.cost=50.0;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,10.5,false,all,selected,depth)==false,
+         "Nonzero prospective entry and exit costs can reject minimum exposure");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -634,6 +742,12 @@ int OnInit()
    HybridExitScenarios();
    ShadowExitScenarios();
    ExecutionScenarios();
+   RiskPolicyScenarios();
+   Check(VGRiskMultiple(-30.0,20.0)==-1.5 && VGRiskMultiple(10.0,20.0)==0.5,
+         "Realized risk multiples are not clipped");
+   Check(VGRiskMultiple(10.0,0.0)==EMPTY_VALUE && VGRiskMultiple(10.0,EMPTY_VALUE)==EMPTY_VALUE,
+         "Missing or zero risk denominators remain unavailable");
+   PlanningScenarios();
    Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
          "Shortfall cannot invent missing protection or become negative");

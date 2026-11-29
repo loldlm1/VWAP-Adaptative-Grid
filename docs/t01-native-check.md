@@ -60,3 +60,23 @@ Owner reported successful compilation and passing runner at db4775e, and supplie
 ## Current baseline (v0.2.0)
 
 Use `git switch main` followed by `git pull --ff-only origin main`. The accepted source is 90e2250; the closeout is documentation only. The owner reported both EAs compile and the cumulative runner passes (122 expected assertions), and supplied both matched T08 smoke exports. Exact compiler output and native summary were not supplied. Repeat the current runner once (not a multi-day backtest) when qualifying further changes. Full parity, recovery and broker checks above remain outstanding; see validation.md. Use Demo/Tester only for development. No selected profitable preset or production readiness.
+
+## v0.3.0 integrated checkpoint — #21 / PR #29
+
+Use the design/risk-normalized-grid-planning branch. Compile both EAs; run the single cumulative foundation EA once, expected 144/144 passed, failures=0 (source assertion count, not observed). Provide actual compiler warnings and runner summary. No separate test EAs. First two matched exploratory XAUUSD runs: H8/H1/M3 and D1/H4/M15, RISK_NORMALIZED, Grid_Risk_Percent=2.0, ADAPTIVE, Profit_Lock_Percent=50, Research_Debug=true, all other settings and history matched to the prior March 2–5, 2026 observed sessions. Upload schema-3 CSV and tester reports with equity drawdown. Do not use Real.
+
+Separate required technical verification: legacy exact deal/request/SL traces for both exit policies and inactive risk percent, debug/visual/TF parity, optimization/runtime, native actual v4/v5 binary fixture migration, schema-6 restart/ownership, broker partial/unknown/reject/gap/stop/freeze, costs, margin and write failures, active dashboard. Static checks and deterministic struct migration cannot qualify real binary recovery.
+
+### Compiler-warning checkpoint
+
+Owner reports both EAs compile and the cumulative runner passes 144/144 at 94f01a0; main EA screenshot shows 0 errors and 7 warnings (six possibly uninitialized context uses and one Market version warning). Explicit initialization and metadata cleanup are source changes only until recompiled. The project semantic version remains 0.3.0; both EA #property version values use 1.030 solely to satisfy MetaEditor's Market metadata constraint (major >= 1). Research RUN and dashboard retain 0.3.0. No Market publication or release is implied. Recompile both EAs and rerun the same 144-check runner before the two smoke backtests. No changes to trading logic, inputs, test scenarios or schemas.
+
+## Follow-up checkpoint — #30 / #31
+
+Pull the current integration branch, compile both EAs and run the same 144-check runner. The prior 2% smoke pair is received and audited in validation.md. Inspect Demo/visual Tester: flat compact panel, accumulation/protection/closing/recovery overview, Info/Main toggle, stale/unknown risk, drag/minimize/restore, chart timeframe and a chart approximately 490px tall. The panel palette is distinct from chart styling; original overlays unchanged. For visual parity compare exact trade/request/deal traces, not only ending balance. No new strategy input. Smaller charts may still require a larger chart area or minimize; verify native layout rather than infer it from source.
+
+Next quantitative work: matched LEGACY_PLAN control and normalized 4% on both profiles, then complete the remaining Q34 matrix (1/8% as well). All nonplanning settings remain fixed; collect tester equity drawdown reports. These are exploratory comparisons, not approved winning presets. The existing two 2% exports need not be repeated solely for analysis, but matched parity at the current revision remains required.
+
+## Current experimental baseline v0.3.0
+
+Use git switch main and git pull --ff-only origin main. Both EAs use compiler metadata 1.030 and semantic 0.3.0. Owner reported the 144-check runner passing and corrected main EA working; all ten Q34 exploratory runs audited. No need to repeat the matrix solely for closeout. Qualify further changes with the single cumulative runner and outstanding native gates in validation.md. No selected winning preset or live authorization.
