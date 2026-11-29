@@ -22,7 +22,7 @@ struct VGBasketRecord
    bool regime_filter;
    double loss_cap,base_lot;
    double planned_loss,planned_margin,peak_volume,peak_equity,drawdown,lowest_margin,minimum_net,maximum_net;
-   int missed_mask;
+   int missed_mask,freeze_count;
    bool metrics_started,net_metrics_started;
    int pending_level;
    ulong pending_order;
@@ -43,6 +43,18 @@ struct VGBasketRecord
    double sl_pending_stop;
   };
 
+struct VGBasketView
+  {
+   bool active,net_known,cost_known,trailing_armed;
+   VG_BASKET_PHASE phase;
+   VGPlan plan;
+   int depth,executed,deepest,filled_mask,missed_mask;
+   double volume,realized,floating,net,planned_loss,planned_margin;
+   double be,tp,trail,invalidation,be_net,tp_net,trail_net,invalidation_net;
+   bool be_valid,tp_valid,trail_valid,invalidation_valid;
+   string status;
+  };
+
 class CVGBasketEngine
   {
 private:
@@ -55,7 +67,10 @@ private:
    VGExposure m_live[VG_MAX_MEMBERS];
    int m_live_count;
    datetime m_retry,m_sl_retry,m_history_retry,m_cost_retry;
-   bool m_reconciled,m_config_matches;
+   bool m_reconciled,m_config_matches,m_unprotected,m_was_frozen;
+   int m_closed_count,m_winners;
+   double m_closed_net,m_worst_result,m_max_drawdown,m_max_exposure;
+   datetime m_metric_save;
    long m_sequence;
    bool m_add_baseline;
    double m_previous_add;
@@ -87,6 +102,7 @@ private:
       m_deal_net=0.0;
       m_net_known=true;
       m_add_baseline=false;
+      m_was_frozen=false;
      }
 
    bool Save()
@@ -242,6 +258,111 @@ private:
          net+=gross-extra_volume*2.0*m_cost;
         }
       return VGValidNumber(net);
+     }
+
+   double Exposure()
+     {
+      double total=0.0;
+      for(int i=0;i<m_live_count;i++) total+=m_live[i].volume;
+      return total;
+     }
+
+   bool ObservedNet(double &floating,double &net)
+     {
+      floating=0.0;
+      net=EMPTY_VALUE;
+      if(!m_net_known || m_dirty) return false;
+      for(int i=0;i<m_live_count;i++)
+         floating+=m_live[i].profit+m_live[i].swap-m_live[i].volume*m_cost;
+      net=m_deal_net+floating;
+      return VGValidNumber(net);
+     }
+
+   void TrackMetrics(const MqlTick &tick)
+     {
+      if(m_record.phase==VG_FLAT || m_record.member_count==0) return;
+      const double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      const double margin=AccountInfoDouble(ACCOUNT_MARGIN_LEVEL);
+      if(VGValidNumber(equity))
+        {
+         if(!m_record.metrics_started)
+           { m_record.peak_equity=equity; m_record.metrics_started=true; }
+         m_record.peak_equity=MathMax(m_record.peak_equity,equity);
+         m_record.drawdown=MathMax(m_record.drawdown,m_record.peak_equity-equity);
+        }
+      if(VGValidNumber(margin) && margin>0.0 &&
+         (m_record.lowest_margin<=0.0 || margin<m_record.lowest_margin))
+         m_record.lowest_margin=margin;
+      m_record.peak_volume=MathMax(m_record.peak_volume,Exposure());
+      double floating,net;
+      if(ObservedNet(floating,net))
+        {
+         if(!m_record.net_metrics_started)
+           { m_record.minimum_net=net; m_record.maximum_net=net; m_record.net_metrics_started=true; }
+         m_record.minimum_net=MathMin(m_record.minimum_net,net);
+         m_record.maximum_net=MathMax(m_record.maximum_net,net);
+        }
+      // Telemetry is best-effort, bounded disk writes; not an entry gate.
+      // Trading intent, fill and protection state are persisted immediately.
+      if(!m_tester && m_io_ok && tick.time>=m_metric_save+5)
+        { m_metric_save=tick.time; Save(); }
+     }
+
+   void ReportBasket()
+     {
+      if(!m_net_known || m_dirty) return;
+      m_closed_count++;
+      if(m_deal_net>0.0) m_winners++;
+      m_closed_net+=m_deal_net;
+      if(m_closed_count==1 || m_deal_net<m_worst_result) m_worst_result=m_deal_net;
+      m_max_drawdown=MathMax(m_max_drawdown,m_record.drawdown);
+      m_max_exposure=MathMax(m_max_exposure,m_record.peak_volume);
+      if(!MQLInfoInteger(MQL_OPTIMIZATION))
+         PrintFormat("VG BASKET | net=%.2f depth=%d/%d fills=%d peak_lots=%.8f min_net=%.2f max_net=%.2f account_dd=%.2f min_margin_pct=%.2f freeze_intervals=%d missed=%d planned_loss=%.2f planned_margin=%.2f",
+                     m_deal_net,m_record.reached,m_record.plan.depth,m_record.executed,
+                     m_record.peak_volume,m_record.minimum_net,m_record.maximum_net,m_record.drawdown,
+                     m_record.lowest_margin,m_record.freeze_count,VGCountLevels(m_record.missed_mask),
+                     m_record.planned_loss,m_record.planned_margin);
+     }
+
+   // Read-only monetary projection. Bracket a monotone basket's net BE
+   // in favorable orientation and select the first nonnegative tick.
+   bool DisplayBE(double &price,double &net)
+     {
+      price=EMPTY_VALUE; net=EMPTY_VALUE;
+      if(m_live_count<=0 || !m_net_known || m_dirty) return false;
+      const double tick=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+      if(tick<=0.0 || !VGValidNumber(tick)) return false;
+      const int n=m_record.plan.ladder.count;
+      if(n<2 || n>VG_MAX_PIVOTS) return false;
+      const int dir=(int)m_record.plan.direction;
+      double a=dir*m_record.plan.ladder.prices[dir>0 ? 0 : n-1];
+      double b=dir*m_record.plan.ladder.prices[dir>0 ? n-1 : 0];
+      double span=b-a,na,nb;
+      if(span<=0.0 || !Project(dir*a,0.0,0.0,na) || !Project(dir*b,0.0,0.0,nb)) return false;
+      for(int i=0;i<16 && (na>0.0 || nb<0.0);i++)
+        {
+         if(na>0.0)
+           { a-=span; if(!Project(dir*a,0.0,0.0,na)) return false; }
+         if(nb<0.0)
+           { b+=span; if(!Project(dir*b,0.0,0.0,nb)) return false; }
+         span*=2.0;
+        }
+      if(na>0.0 || nb<0.0) return false;
+      double lo=MathFloor(a/tick),hi=MathCeil(b/tick);
+      if(!VGValidNumber(lo) || !VGValidNumber(hi) ||
+         MathAbs(lo)>9e15 || MathAbs(hi)>9e15) return false;
+      for(int i=0;i<64 && hi-lo>1.0;i++)
+        {
+         const double mid=MathFloor(lo+(hi-lo)*0.5);
+         double value;
+         if(!Project(dir*mid*tick,0.0,0.0,value)) return false;
+         if(value>=0.0) hi=mid;
+         else lo=mid;
+        }
+      if(hi-lo>1.0) return false;
+      price=dir*hi*tick;
+      return Project(price,0.0,0.0,net) && net>=0.0;
      }
 
    bool FixedTarget(const double volume,const double entry,const int level,double &target)
@@ -751,6 +872,7 @@ private:
      {
       m_live_count=0;
       m_reconciled=false;
+      m_unprotected=false;
       bool changed=false,unexpected=false,unprotected=false,unmatched=false,filled=false;
       bool seen[VG_MAX_MEMBERS];
       ArrayInitialize(seen,false);
@@ -783,6 +905,7 @@ private:
          leg.volume=volume;
          leg.price=PositionGetDouble(POSITION_PRICE_OPEN);
          leg.swap=PositionGetDouble(POSITION_SWAP);
+         leg.profit=PositionGetDouble(POSITION_PROFIT);
          leg.stop=PositionGetDouble(POSITION_SL);
          const long expected=(m_record.plan.direction==VG_BUY ? POSITION_TYPE_BUY : POSITION_TYPE_SELL);
          if(PositionGetInteger(POSITION_TYPE)!=expected) { unmatched=true; continue; }
@@ -816,7 +939,8 @@ private:
          if(m_record.phase==VG_ACTIVE && !m_record.trailing_armed) Status("ACTIVE: owned fill reconciled");
          m_dirty=true;
         }
-      if(m_record.pending_level>0 && !OwnOrders() && (m_dirty || tick.time>m_history_retry))
+      m_unprotected=unprotected;
+      if(m_record.pending_level>0 && !OwnOrders() && (changed || tick.time>m_history_retry))
         {
          m_history_retry=tick.time;
          if(DiscoverPendingOrder(tick)) changed=true;
@@ -835,13 +959,13 @@ private:
             m_record.pending_deal=0; m_record.pending_time=0; changed=true;
            }
         }
-      if(m_record.close_ticket!=0 && (changed || m_dirty || tick.time>m_history_retry))
+      if(m_record.close_ticket!=0 && (changed || tick.time>m_history_retry))
         { m_history_retry=tick.time; ReconcileClose(tick,changed); }
       if(changed) { m_dirty=true; if(!Save()) Recovery("cannot persist reconciled fills"); }
       if(unmatched) { Recovery("unmatched symbol/magic exposure"); return; }
       if(m_dirty && (changed || tick.time>m_cost_retry))
         { m_cost_retry=tick.time; RefreshCosts(); }
-      m_reconciled=m_net_known;
+      m_reconciled=m_net_known && !m_dirty;
       for(int k=0;k<m_record.member_count;k++)
          if(m_record.volumes[k]>0.0 && !seen[k]) m_reconciled=false;
       if(!m_reconciled) m_dirty=true;
@@ -856,8 +980,7 @@ private:
          m_record.close_ticket==0 && m_reconciled && !OwnOrders() &&
          m_record.phase!=VG_RECOVERY)
         {
-         if(m_net_known && !MQLInfoInteger(MQL_OPTIMIZATION))
-            PrintFormat("VWAP Grid: basket net result %.2f",m_deal_net);
+         ReportBasket();
          ResetRecord();
          if(!Save()) Recovery("cannot persist flat state");
          else Status("FLAT: basket closed");
@@ -877,6 +1000,8 @@ public:
       m_io_ok=true; m_dirty=true; m_cost_known=false; m_cost=0.0;
       m_retry=0; m_sl_retry=0; m_history_retry=0; m_cost_retry=0; m_reconciled=false; m_config_matches=true; m_sequence=0; m_status="";
       m_add_baseline=false; m_previous_add=0.0;
+      m_closed_count=0; m_winners=0; m_closed_net=0.0; m_worst_result=0.0;
+      m_max_drawdown=0.0; m_max_exposure=0.0; m_metric_save=0; m_unprotected=false;
       ResetRecord();
       m_min=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
       m_max=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX);
@@ -908,6 +1033,9 @@ public:
 
    void Shutdown()
      {
+      if(m_closed_count>0 && !MQLInfoInteger(MQL_OPTIMIZATION))
+         PrintFormat("VG SESSION | baskets=%d positive=%d net=%.2f worst=%.2f max_account_dd=%.2f max_lots=%.8f",
+                     m_closed_count,m_winners,m_closed_net,m_worst_result,m_max_drawdown,m_max_exposure);
       if(m_lock!=INVALID_HANDLE) { FileClose(m_lock); m_lock=INVALID_HANDLE; }
      }
 
@@ -922,12 +1050,13 @@ public:
      {
       const bool was_flat=Flat();
       Reconcile(tick);
+      TrackMetrics(tick);
       if(m_record.phase==VG_RECOVERY)
         {
          // Known broker protection stays in force. If a persisted group
          // boundary is reached, close only positively identified members.
          if(m_record.plan.depth>0 && m_live_count>0 &&
-            (VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? tick.bid : tick.ask) ||
+            (m_unprotected || VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? tick.bid : tick.ask) ||
              (m_record.trailing_armed && (m_record.plan.direction==VG_BUY ? tick.bid<=m_record.trail_stop : tick.ask>=m_record.trail_stop))))
            { Status("RECOVERY REQUIRED: closing known exposure at protection boundary"); SendClose(tick); }
          return false;
@@ -997,6 +1126,59 @@ public:
      }
 
    void PauseAdds() { m_add_baseline=false; }
+
+   void ObserveRegime(const bool frozen)
+     {
+      if(m_record.phase!=VG_ACTIVE && m_record.phase!=VG_OPENING)
+        { m_was_frozen=false; return; }
+      if(frozen && !m_was_frozen) m_record.freeze_count++;
+      m_was_frozen=frozen;
+      if(frozen)
+         for(int i=m_record.deepest+1;i<=m_record.reached && i<=m_record.plan.depth;i++)
+            if((m_record.filled_mask&(1<<(i-1)))==0) m_record.missed_mask|=1<<(i-1);
+     }
+
+   // Rendering receives a copy; no trading decision reads this view.
+   void View(VGBasketView &out)
+     {
+      ZeroMemory(out);
+      out.phase=m_record.phase;
+      out.status=(m_status=="" ? "FLAT" : m_status);
+      out.cost_known=m_cost_known;
+      out.active=m_record.phase!=VG_FLAT && m_record.plan.depth>0 &&
+                 m_record.plan.ladder.count>=2;
+      out.be=EMPTY_VALUE; out.tp=EMPTY_VALUE; out.trail=EMPTY_VALUE;
+      out.invalidation=EMPTY_VALUE;
+      out.be_net=EMPTY_VALUE; out.tp_net=EMPTY_VALUE;
+      out.trail_net=EMPTY_VALUE; out.invalidation_net=EMPTY_VALUE;
+      if(!out.active) return;
+      out.plan=m_record.plan;
+      out.depth=m_record.reached; out.executed=m_record.executed;
+      out.deepest=m_record.deepest; out.filled_mask=m_record.filled_mask;
+      out.missed_mask=m_record.missed_mask;
+      out.volume=Exposure();
+      out.realized=m_deal_net;
+      out.net_known=ObservedNet(out.floating,out.net);
+      out.planned_loss=m_record.planned_loss;
+      out.planned_margin=m_record.planned_margin;
+      out.trailing_armed=m_record.trailing_armed;
+      out.invalidation=VGInvalidation(m_record.plan);
+      out.invalidation_valid=true;
+      if(!Project(out.invalidation,0.0,0.0,out.invalidation_net)) out.invalidation_net=EMPTY_VALUE;
+      if(m_live_count<=0 || !out.net_known) return;
+      out.be_valid=DisplayBE(out.be,out.be_net);
+      if(m_record.executed<=m_record.fixed_tp_max && m_record.deepest>0)
+        {
+         out.tp_valid=FixedTarget(0.0,0.0,m_record.deepest,out.tp);
+         if(out.tp_valid && !Project(out.tp,0.0,0.0,out.tp_net)) out.tp_net=EMPTY_VALUE;
+        }
+      if(out.trailing_armed)
+        {
+         out.trail=m_record.trail_stop;
+         out.trail_valid=true;
+         if(!Project(out.trail,0.0,0.0,out.trail_net)) out.trail_net=EMPTY_VALUE;
+        }
+     }
 
    // Called after Manage on the same tick, only with synchronized market data.
    // The later regime filter supplies the directional gate through allowed.

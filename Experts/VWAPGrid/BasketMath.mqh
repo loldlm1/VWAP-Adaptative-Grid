@@ -10,6 +10,7 @@ struct VGExposure
    double volume;
    double price;
    double swap;
+   double profit;
    double stop;
   };
 
