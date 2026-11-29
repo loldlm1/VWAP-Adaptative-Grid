@@ -80,3 +80,16 @@ Next quantitative work: matched LEGACY_PLAN control and normalized 4% on both pr
 ## Current experimental baseline v0.3.0
 
 Use git switch main and git pull --ff-only origin main. Both EAs use compiler metadata 1.030 and semantic 0.3.0. Owner reported the 144-check runner passing and corrected main EA working; all ten Q34 exploratory runs audited. No need to repeat the matrix solely for closeout. Qualify further changes with the single cumulative runner and outstanding native gates in validation.md. No selected winning preset or live authorization.
+
+## v0.4.0 single-batch native checkpoint — PR #41
+
+Sync the draft integration branch, not main, and preserve the folder structure:
+
+    git fetch origin
+    git switch implement/recovery-efficient-grid-planning
+    git pull --ff-only origin implement/recovery-efficient-grid-planning
+    git log -1 --oneline
+
+Compile the production EA and the existing VWAPGrid_Foundation_Test.mq5. Its sole test include is FoundationTests.mqh; do not compile or attach the include independently. Attach/run the test EA once and copy the exact compiler diagnostics and cumulative Journal summary. Expected source check count at this integration checkpoint: 177; no native run yet observed. A failure blocks native qualification and must be investigated, not waived by the expected count. Keep tests in Demo/Tester, never send real orders.
+
+After a clean compile/runner, perform a small matched real-tick smoke matrix before expensive development runs: both existing controls and RECOVERY_EFFICIENT (all three rules and preference variants as required), verify unchanged control behavior, sparse geometry, fallback, actual fills and risk/protection. Exercise visual/debug off and on, both exit policies, TF changes, optimization and migration/recovery cases from the Story; measure runtime with identical settings. Record native migration fixtures separately from struct-level vectors. Inspect active/flat/fallback/recovery Info/Main, move/minimize and price lines. Verify schema-4 export, actual ledger, frozen budget/geometry and no excluded fills. Reuse compatible native evidence; do not require separate chart attachment per module. Exact operational and independent-review gates remain pending.
