@@ -3,6 +3,7 @@
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
 #include "VWAPGrid\Research.mqh"
+#include "VWAPGrid\ExitPolicy.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -405,6 +406,60 @@ void ResearchScenarios()
          p.best_before_boundary==4.0,"SELL post-exit excursion mirrors BUY");
   }
 
+class CVGTestExitProjection : public CVGExitProjection
+  {
+public:
+   double origin,rate,charges;
+   virtual bool Net(const double price,double &net)
+     {
+      net=(double)direction*(price-origin)*rate-charges;
+      return VGValidNumber(net);
+     }
+  };
+
+void MonetaryExitScenarios()
+  {
+   CVGTestExitProjection p;
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=2.0;
+   VGExitMarket m;
+   m.quote=110.0; m.tick_size=0.1; m.stops=0.1; m.freeze=0.0; m.time_ms=1000;
+   VGExitState state;
+   ZeroMemory(state); state.reached=-1;
+   double stop;
+   Check(VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop) && MathAbs(stop-105.1)<1e-8,
+         "BUY full monetary target rounds toward protection");
+   p.direction=VG_SELL;
+   m.quote=90.0;
+   Check(VGExitMoneyStop(p,VG_SELL,m,105.0,state,49.0,false,stop) && MathAbs(stop-94.9)<1e-8,
+         "SELL full monetary target mirrors BUY");
+   p.direction=VG_BUY; m.quote=110.0; m.stops=6.0;
+   Check(!VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop),
+         "Initial full floor cannot silently degrade");
+   state.active=true; state.stop=102.0; state.peak=98.0;
+   Check(VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,true,stop) && MathAbs(stop-104.0)<1e-8,
+         "Active floor advances to best feasible partial tick");
+   state.stop=104.0;
+   Check(!VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,true,stop),
+         "Infeasible improvement retains committed stop");
+   VGPlan plan;
+   ZeroMemory(plan); plan.direction=VG_BUY; plan.start=1; plan.depth=1;
+   plan.invalidation_index=0; plan.ladder.count=4;
+   plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0;
+   ZeroMemory(state); state.reached=-1;
+   m.stops=0.1;
+   VGExitDecision d;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,state,d);
+   Check(d.activated && d.next.active && d.next.peak==98.0 &&
+         MathAbs(d.next.stop-105.1)<1e-8 && !d.fallback,
+         "Shallow target activates full monetary protection at current peak");
+   m.stops=6.0;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,state,d);
+   Check(d.fallback && !d.next.active,"Reached profitable target falls back without initial stop");
+   VGAdaptiveExit(p,plan,1,1,2,1,false,50.0,m,state,d);
+   Check(d.fallback && !d.next.active,"Unknown costs retain shallow provisional TP");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -417,6 +472,7 @@ int OnInit()
    RecoveryScenarios();
    DurableStateScenarios();
    ExitPolicyStateScenarios();
+   MonetaryExitScenarios();
    ResearchScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
