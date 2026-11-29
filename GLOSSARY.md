@@ -43,7 +43,8 @@
 - **Exit policy:** The basket's chosen rules for taking profit and advancing exit protection; Structural retains the original policy and Adaptive is the candidate policy.
 - **Profit Activation Target:** A profitable structural price reference that can initiate profit protection instead of requiring immediate closure.
 - **Profit protection phase:** The irreversible part of a basket lifecycle devoted to protecting and exiting existing exposure, during which no additional positions may be opened.
-- **Profit high-water mark:** The greatest valid estimated net basket profit observed during its profit protection phase, distinct from whole-basket research MFE.
-- **Monetary profit floor:** A target amount of estimated net basket profit to protect against a subsequent adverse move; not a guaranteed realized profit.
+- **Profit high-water mark:** The greatest valid estimated net basket profit observed from the activation tick onward, distinct from whole-basket research MFE.
+- **Monetary profit floor:** A target amount equal to the phase high-water mark times the configured lock fraction; not a guaranteed realized profit.
 - **Hybrid exit trailing:** Selection of the more protective valid structural and monetary stop candidates without weakening existing protection. Distinct from hybrid protection, which describes broker-side and EA-managed enforcement.
 - **Shadow exit policy:** An observational alternative exit rule evaluated against a defined hypothetical exposure and observed market path, without submitting orders or modifying actual basket decisions.
+- **Shadow cohort:** Alternative exit policies initialized from the same actual exposure and market observation, with independent hypothetical exits and no simulated additions.

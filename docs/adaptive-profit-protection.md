@@ -1,6 +1,6 @@
 # Adaptive Profit Protection — v0.2.0 design
 
-Status: grill-with-docs in progress. Round 1 (Q1–Q7) approved by the owner. No implementation, new Story, tickets, release, or trading authorization. Baseline: main commit c4837da4452c6ff527a113821535940bf30ab1ee (v0.1.0 experimental). The original contract remains in strategy.md.
+Status: grill-with-docs in progress. Rounds 1–2 (Q1–Q14) approved by the owner. No implementation, new Story, tickets, release, or trading authorization. Baseline: main commit c4837da4452c6ff527a113821535940bf30ab1ee (v0.1.0 experimental). The original contract remains in strategy.md.
 
 ## Motivation
 
@@ -16,6 +16,16 @@ Prior exploratory telemetry from four XAUUSD sessions (March 2–5, 2026) showed
 - Q6: Once protection activates, enter an irreversible exit-only phase: no further additions, no reset of the profit high-water mark, no widening invalidation. Full-basket closure only; no new partial-exit policy.
 - Q7: Research_Debug may evaluate shadow exit alternatives against observed prices, without altering actual trades. These observations are not full strategy simulations; independent matched backtests are required to validate candidate policies.
 
+## Approved design frontier — round 2
+
+- Q8: Default Exit_Policy=STRUCTURAL to preserve existing presets; explicitly select ADAPTIVE for candidate research.
+- Q9: In ADAPTIVE, any executed level count may qualify for activation at the first favorable frozen pivot with positive estimated net basket profit. Retain the original structural activation route for deep baskets. Both routes require a valid protection candidate; exact ordering and fallback remain open.
+- Q10: Initialize the operational profit high-water mark to the valid net estimate on the activation tick, then update it on each valid subsequent tick. Never seed it from pre-activation MFE or reset it after activation.
+- Q11: One new numeric input Profit_Lock_Percent=50.0, with initial research values 25, 50 and 75 percent. The target floor is alpha times the phase high-water mark (alpha=percent/100). No pressure-dependent multiplier in this version. Nineteen total inputs including the policy selector; valid input bounds and inactive optimization dimensions remain to be finalized.
+- Q12: Solve the native basket monetary projection for a target SL price using OrderCalcProfit and tick-size normalization. Retain EA-managed group protection and broker-side individual SLs.
+- Q13: Require valid reconciled monetary projections and available cost estimates for new monetary protection. Count realized charges once, remaining floating profit and swap, and estimated remaining exit costs. Invalid samples cannot advance the high-water mark or weaken a committed stop. Existing protection and invalidation remain active. Costs are estimates, not guaranteed execution results.
+- Q14: Compare shadow exit policies from a common snapshot of actual positions, volumes, prices and cost context at the Profit Activation Target. Each alternative has its own peak, stop and exit. No hypothetical additional fills; continue observing after actual closure. Original exit comparator is conditional on the shared exposure, not necessarily the full v0.1.0 path.
+
 ## Open design frontier
 
-Decide default policy, high-depth activation, peak observation and cost validity, fraction selection, and shadow cohort definition before downstream details such as stop feasibility, rounding, fallback, persistence, efficient updates, telemetry schema, research acceptance and QA. Do not infer approval from the candidate examples. Record resolved terms in GLOSSARY.md and decisions in this document as grilling progresses.
+Resolve activation ordering, absence of profitable real references, initial feasibility and fallback, target price rounding, monetary target versus committed protection, broker update cadence and durable state before shadow horizon, cohort coverage, telemetry schema, research acceptance and QA. Do not infer approval from candidate examples. Record resolved terms in GLOSSARY.md and decisions here as grilling progresses.
