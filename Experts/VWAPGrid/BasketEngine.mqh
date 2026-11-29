@@ -1678,6 +1678,8 @@ public:
       const bool research=vg_research.Enabled();
       const double observed_equity=(normalized || research ? AccountInfoDouble(ACCOUNT_EQUITY) : 0.0);
       VGPlanningContext context;
+      // Explicit initialization also covers the inactive legacy/no-research path.
+      ZeroMemory(context);
       if(normalized || research) PlanningContext(tick,signal.direction,context);
       if(research)
         {

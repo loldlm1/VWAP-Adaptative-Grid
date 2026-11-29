@@ -2,6 +2,8 @@
 
 ## 0.3.0 — integration candidate (unreleased)
 
+- Native compiler cleanup: explicitly zero-initialize the planning context before conditional population; use 1.030 for compiler metadata only, preserving project/research version 0.3.0.
+
 - #22–#24: independent planning policy, immutable normalized budget and initial risk, schema-6 compatibility, deterministic bounded structural scenarios and live-exposure revalidation with existing monetary closure.
 - #25–#27: schema-3 risk events and R multiples, observational alternative-budget selection and RBR, cached Pandora risk display.
 - #28: static integrated review, native qualification and matched research protocol pending. No selected preset or release.

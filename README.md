@@ -10,6 +10,8 @@ The original v0.1.0 baseline is retained at `c4837da` ([Story #1](https://github
 
 [Story #21](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/21), [PR #29](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/29), approved [Risk-Normalized Planning design](docs/risk-normalized-grid-planning.md). Baseline remains main bd003a9. The candidate appends Planning_Policy=LEGACY_PLAN and Grid_Risk_Percent=2.0 to the original 19 inputs. RISK_NORMALIZED selects the greatest fully feasible real-pivot depth across modeled fill subsequences under an equity-derived frozen per-basket budget, revalidates before adding, and uses the existing monetary exit cap. State schema 6, research CSV schema 3, 144 expected cumulative native checks; not yet compiled or run in MetaEditor. No guarantee of loss, strategy edge or portfolio risk. See validation.md and native checkpoint instructions.
 
+The project semantic version remains 0.3.0; both EA #property version values use 1.030 solely to satisfy MetaEditor's Market metadata constraint (major >= 1). Research RUN and dashboard retain 0.3.0. No Market publication or release is implied.
+
 ## Start here
 
 - [AGENTS.md](AGENTS.md): repository instructions and Matt workflow.

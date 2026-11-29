@@ -1,4 +1,4 @@
-#property version "0.030"
+#property version "1.030"
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"

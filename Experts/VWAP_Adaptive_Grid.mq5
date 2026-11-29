@@ -1,4 +1,4 @@
-#property version "0.030"
+#property version "1.030"
 #property description "VWAP Adaptive Grid v0.3.0 - integration candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
