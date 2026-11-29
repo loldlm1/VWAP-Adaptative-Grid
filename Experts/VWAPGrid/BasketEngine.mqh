@@ -804,7 +804,10 @@ private:
          if(!sent || code!=TRADE_RETCODE_DONE) break;
          // Re-read positions and terminal deal/order evidence. The same
          // durable single close slot is reused only after reconciliation.
-         Reconcile(fresh);
+         MqlTick observed;
+         if(!ExecutionQuote(fresh,observed)) break;
+         last=observed;
+         Reconcile(observed);
          const bool flat=m_record.phase==VG_FLAT;
          const bool same=m_record.identity==basket;
          const double after=(flat ? 0.0 : Exposure());
@@ -822,13 +825,18 @@ private:
      {
       if(m_record.phase!=VG_ACTIVE || m_live_count<=0) return false;
       const double quote=(m_record.plan.direction==VG_BUY ? tick.bid : tick.ask);
-      if(m_record.trailing_armed && (double)m_record.plan.direction*(quote-m_record.trail_stop)<=0.0)
-        {
-         Closing("trailing stop"); SendClose(tick); return true;
-        }
       if(VGBoundaryReached(m_record.plan,quote))
         {
          Closing("invalidation"); SendClose(tick); return true;
+        }
+      double net;
+      if(m_record.loss_cap>0.0 && Project(quote,0.0,0.0,net) && net<=-m_record.loss_cap)
+        {
+         Closing("monetary loss cap"); SendClose(tick); return true;
+        }
+      if(m_record.trailing_armed && (double)m_record.plan.direction*(quote-m_record.trail_stop)<=0.0)
+        {
+         Closing("trailing stop"); SendClose(tick); return true;
         }
       return false;
      }
@@ -922,6 +930,15 @@ private:
                   member,fresh.time_msc,res.retcode,(int)confirmed,
                   VGRNum(confirmed ? m_live[at].stop : EMPTY_VALUE),VGRNum(Exposure())));
          if(!VGExecutionSLProgress(sent,res.retcode,confirmed)) break;
+         // A different member may have hit its server stop while the
+         // synchronous modification was in flight. Reconcile before
+         // touching another member; emergency closure takes precedence.
+         MqlTick observed;
+         if(!ExecutionQuote(fresh,observed)) break;
+         fresh=observed;
+         Reconcile(fresh);
+         if(m_record.phase==VG_CLOSING) { SendClose(fresh); return; }
+         if(m_record.identity!=basket || m_record.phase!=VG_ACTIVE || !m_reconciled) return;
         }
       MqlTick latest;
       if(ExecutionQuote(fresh,latest)) AdaptiveBoundary(latest);
