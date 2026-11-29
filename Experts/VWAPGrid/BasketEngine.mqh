@@ -11,7 +11,11 @@ struct VGBasketView
    bool active,net_known,cost_known,trailing_armed,profit_active;
    VG_EXIT_POLICY exit_policy;
    double profit_lock_percent;
-   VG_PLANNING_POLICY planning_policy;
+   VG_PLANNING_POLICY planning_policy,requested_policy;
+   VG_GEOMETRY_RULE geometry_rule;
+   VG_GEOMETRY_FALLBACK geometry_fallback;
+   bool prefer_multi_entry,volatility_ready;
+   double planning_sigma,geometry_rbr,geometry_nrd,geometry_nsc,geometry_ase,initial_risk;
    double initiation_equity,risk_percent,risk_budget,actual_risk,remaining_risk;
    long actual_risk_ms,remaining_risk_ms;
    int structural_max;
@@ -1988,6 +1992,14 @@ public:
       out.profit_lock_percent=(m_record.phase==VG_FLAT ? m_config.profit_lock_percent : m_record.profit_lock_percent);
       out.profit_active=m_record.profit_active;
       out.planning_policy=(m_record.phase==VG_FLAT ? m_config.planning_policy : m_record.planning_policy);
+      out.requested_policy=(m_record.phase==VG_FLAT ? m_config.planning_policy : m_record.requested_policy);
+      out.geometry_rule=(m_record.phase==VG_FLAT ? m_config.geometry_rule : m_record.geometry_rule);
+      out.prefer_multi_entry=(m_record.phase==VG_FLAT ? m_config.prefer_multi_entry : m_record.prefer_multi_entry);
+      out.geometry_fallback=m_record.geometry_fallback;
+      out.volatility_ready=m_record.volatility_ready;
+      out.planning_sigma=EMPTY_VALUE;
+      out.geometry_rbr=EMPTY_VALUE; out.geometry_nrd=EMPTY_VALUE;
+      out.geometry_nsc=EMPTY_VALUE; out.geometry_ase=EMPTY_VALUE; out.initial_risk=EMPTY_VALUE;
       out.initiation_equity=EMPTY_VALUE; out.risk_budget=EMPTY_VALUE;
       out.risk_percent=(VGNormalizedPolicy(out.planning_policy) ? (m_record.phase==VG_FLAT ? m_config.grid_risk_percent : m_record.risk_percent) : EMPTY_VALUE);
       out.actual_risk=EMPTY_VALUE; out.remaining_risk=EMPTY_VALUE;
@@ -2004,6 +2016,16 @@ public:
       if(!out.active) return;
       out.plan=m_record.plan;
       out.structural_max=m_record.structural_max;
+      out.initial_risk=(m_record.initial_risk_known ? m_record.initial_risk : EMPTY_VALUE);
+      if(out.requested_policy==RECOVERY_EFFICIENT)
+        {
+         out.planning_sigma=m_record.planning_sigma;
+         if(m_record.geometry_metrics_known)
+           {
+            out.geometry_rbr=m_record.geometry_rbr; out.geometry_nrd=m_record.geometry_nrd;
+            out.geometry_nsc=m_record.geometry_nsc; out.geometry_ase=m_record.geometry_ase;
+           }
+        }
       if(VGNormalizedPolicy(out.planning_policy))
         {
          out.initiation_equity=m_record.initiation_equity;
