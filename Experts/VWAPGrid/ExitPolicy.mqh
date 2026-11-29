@@ -108,6 +108,9 @@ bool VGExitMoneyStop(CVGExitProjection &projection,const VG_DIRECTION dir,
       if(previous>=floor_money) return false;
       lo=MathMax(lo,MathRound((double)dir*state.stop/size)+1.0);
      }
+   // Check the next tick too: division of an exact boundary price can
+   // round infinitesimally below an integer. The actual stop test decides.
+   if(hi<9e15 && VGExitStopValid(dir,m,(double)dir*(hi+1.0)*size)) hi+=1.0;
    // Freeze distance is strict. Account for a boundary tick and rounding.
    for(int i=0;i<3 && hi>=lo && !VGExitStopValid(dir,m,(double)dir*hi*size);i++) hi-=1.0;
    if(hi<lo || !VGExitStopValid(dir,m,(double)dir*hi*size)) return false;
@@ -162,14 +165,6 @@ void VGAdaptiveExit(CVGExitProjection &projection,const VGPlan &plan,
    if(!prior.active && VGExitTarget(projection,plan,deepest,out.target))
       target_hit=(dir==VG_BUY ? m.quote>=out.target : m.quote<=out.target);
    out.attempt=target_hit;
-   if(!costs_known)
-     {
-      if(!prior.active && executed<=fixed_max && target_hit && current_valid && out.current_net>0.0)
-         out.fallback=true;
-      return;
-     }
-   if(!current_valid) return;
-
    // Only deep baskets may arm structurally. Once protection has armed,
    // real structural references can complement money at any depth.
    bool structural_ok=false;
@@ -188,10 +183,18 @@ void VGAdaptiveExit(CVGExitProjection &projection,const VGPlan &plan,
          candidate=MathRound(candidate/m.tick_size)*m.tick_size;
          if((double)dir*(candidate-VGInvalidation(plan))>=0.0 &&
             VGTrailImproves(dir,prior.active,prior.stop,candidate) &&
-            VGExitStopValid(dir,m,candidate) && projection.Net(candidate,net) && net>=0.0)
+            costs_known && current_valid && VGExitStopValid(dir,m,candidate) &&
+            projection.Net(candidate,net) && net>=0.0)
            { out.structural=candidate; structural_ok=true; }
         }
      }
+   if(!costs_known)
+     {
+      if(!prior.active && executed<=fixed_max && target_hit && current_valid && out.current_net>0.0)
+         out.fallback=true;
+      return;
+     }
+   if(!current_valid) return;
    if(!prior.active && !target_hit && !structural_ok) return;
    out.attempt=out.attempt || (!prior.active && structural_ok);
    const double peak=prior.active ? MathMax(prior.peak,out.current_net) : out.current_net;

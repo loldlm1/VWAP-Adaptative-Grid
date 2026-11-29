@@ -29,3 +29,11 @@ Use only a dedicated hedging Demo account with a unique magic, low exposure and 
 ## Return evidence
 
 Exact commit, terminal/build, compiler errors/warnings for both EAs, cumulative runner summary, redacted tester report/journal and relevant visual screenshots. Keep private broker/account logs out of the public repo. Native test results are not a substitute for observed order/SL/exit/restart and parity behavior. Native RED/GREEN for new code and independent Standards/Spec reviewers are not available in chat; record actual review disposition before final merge. Unknown broker requests remain blocked if no positive history/position evidence resolves them. Historical corrections that do not change metadata/checkpoint may require restart; server-clock session alignment cannot prove exchange DST equivalence. RVOL remains optional and is not implemented as a gate. No optimization or profitability evidence is claimed.
+
+## v0.2.0 checkpoint — core adaptive exit (T01–T03)
+
+Compile both existing EAs on the integration branch. The cumulative runner now includes 102 expected checks (77 baseline, 25 additional); only a real MetaEditor/MT5 run establishes the result. Run the same runner once on a chart or in the Strategy Tester; it submits no orders. Capture the compiler result and the single `VWAP GRID NATIVE` summary.
+
+Use the existing XAUUSD real-tick hedging tester profiles with the same settings. First compare STRUCTURAL to the original v0.1.0 run; then select ADAPTIVE with Profit_Lock_Percent=50 for exploratory visual inspection. Verify activation versus fallback, no additions after activation, unchanged invalidation, advancing virtual stop and confirmed per-position SLs. Dashboard and research are still schema-1/legacy presentations until T04–T06, so use the Journal and actual trade/SL history to check protection; do not interpret the legacy chart as a completed adaptive dashboard. No profitability assessment from this checkpoint.
+
+Native migration of an actual legacy binary file, Demo restart/recovery, complete matched baseline parity and broker edge cases remain separate acceptance checks. The legacy-layout in-memory migration scenarios do not establish an actual old-file recovery. Never use a Real account for development QA.

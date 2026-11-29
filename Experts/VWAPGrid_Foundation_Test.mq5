@@ -1,4 +1,4 @@
-#property version "0.010"
+#property version "0.020"
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
@@ -371,6 +371,13 @@ void ExitPolicyStateScenarios()
          "Legacy state preserves identity, exposure, stop and pending modification");
    old.schema=3;
    Check(!VGMigrateBasketV4(old,migrated),"Unsupported legacy schema cannot migrate");
+   old.schema=4;
+   VGMigrateBasketV4(old,migrated);
+   migrated.exit_policy=ADAPTIVE; migrated.profit_active=true;
+   migrated.activation_ms=123456; migrated.activation_route=VG_ACT_STRUCTURE; migrated.profit_peak=50.0;
+   Check(VGValidateBasketRecord(migrated),"Adaptive durable phase retains activated stop and peak");
+   migrated.profit_active=false;
+   Check(!VGValidateBasketRecord(migrated),"Inconsistent adaptive state cannot resume accumulation");
   }
 
 void ResearchScenarios()
@@ -503,6 +510,19 @@ void HybridExitScenarios()
    VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
    Check(d.advanced && d.next.stop==125.0 && d.next.peak==500.0,
          "Monetary trailing continues beyond last real pivot");
+   // Feasibility changes without a new high-water mark.
+   prior=d.next; prior.stop=124.0; m.quote=150.0; m.stops=25.0;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==125.0 && d.next.peak==500.0,
+         "Unchanged peak can permit a newly feasible full stop");
+   // SELL mirrored structural route and monetary advance.
+   p.direction=VG_SELL; plan.direction=VG_SELL; plan.start=2; plan.depth=3;
+   plan.invalidation_index=5;
+   ZeroMemory(prior); prior.reached=-1;
+   m.quote=90.0; m.stops=8.0;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.activated && d.next.route==VG_ACT_STRUCTURE && d.next.stop==100.0 && !d.fallback,
+         "SELL structural activation takes priority over infeasible monetary floor");
   }
 
 int OnInit()

@@ -165,6 +165,7 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
          (stored.activation_route!=VG_ACT_MONEY && stored.activation_route!=VG_ACT_STRUCTURE) ||
          stored.phase==VG_FLAT || stored.pending_level!=0)) return false;
       if(!stored.profit_active && (stored.activation_route!=VG_ACT_NONE || stored.activation_ms!=0)) return false;
+      if(stored.exit_policy==ADAPTIVE && stored.trailing_armed!=stored.profit_active) return false;
       if(stored.phase!=VG_FLAT &&
          (stored.plan.ladder.count<2 || stored.plan.ladder.count>VG_MAX_PIVOTS ||
           stored.plan.depth<1 || stored.plan.depth>VG_MAX_PIVOTS ||
