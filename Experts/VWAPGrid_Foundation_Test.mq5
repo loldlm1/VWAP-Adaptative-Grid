@@ -2,7 +2,7 @@
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
-#include "VWAPGrid\BasketMath.mqh"
+#include "VWAPGrid\BasketState.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -299,6 +299,42 @@ void RecoveryScenarios()
          VGCountLevels(mask)==2,"Invalid structural identities cannot change exposure count");
   }
 
+void DurableStateScenarios()
+  {
+   VGBasketRecord r;
+   ZeroMemory(r);
+   r.schema=4; r.phase=VG_FLAT; r.trail_reached=-1;
+   Check(VGValidateBasketRecord(r),"Empty durable state is valid");
+   r.phase=VG_ACTIVE; r.identity=123;
+   r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
+   r.plan.invalidation_index=0; r.plan.ladder.count=9;
+   for(int i=0;i<9;i++) r.plan.ladder.prices[i]=60.0+5.0*i;
+   r.recovery_offset=2; r.trailing_offset=1; r.fixed_tp_max=2; r.base_lot=0.01;
+   r.executed=2; r.deepest=5; r.reached=5; r.filled_mask=17;
+   r.member_count=2; r.ids[0]=10; r.ids[1]=20;
+   r.levels[0]=1; r.levels[1]=5; r.volumes[0]=0.01; r.volumes[1]=0.03;
+   Check(VGValidateBasketRecord(r),"Recovered basket preserves frozen structure and skipped levels");
+   r.ids[1]=10;
+   Check(!VGValidateBasketRecord(r),"Duplicate position identifiers reject persisted state");
+   r.ids[1]=20; r.executed=5;
+   Check(!VGValidateBasketRecord(r),"Structural depth cannot masquerade as executed count");
+   r.executed=2; r.plan.invalidation_index=2;
+   Check(!VGValidateBasketRecord(r),"Recovery rejects invalidation inside planned entry range");
+   r.plan.invalidation_index=0; r.pending_level=6;
+   Check(!VGValidateBasketRecord(r),"Pending intent without durable time is invalid");
+   r.pending_time=D'2026.11.23 10:00:00';
+   Check(VGValidateBasketRecord(r),"Durable pending addition does not consume a level");
+   Check(!VGCloseResolved(false,false,0.10,0.06,0.0,true,TRADE_RETCODE_TIMEOUT),
+         "Unknown partial close cannot be blindly retried");
+   Check(VGCloseResolved(true,true,0.10,0.06,0.04,true,TRADE_RETCODE_DONE_PARTIAL),
+         "Terminal partial close with actual volume reconciles remaining exposure");
+   Check(!VGCloseResolved(true,false,0.10,0.0,0.10,true,TRADE_RETCODE_PLACED),
+         "Working close order blocks next exposure despite absent position");
+   Check(VGCloseResolved(false,false,0.10,0.0,0.0,true,TRADE_RETCODE_TIMEOUT) &&
+         !VGCloseResolved(false,false,0.10,0.0,0.0,false,TRADE_RETCODE_TIMEOUT),
+         "Unknown full close requires deal evidence");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -309,6 +345,7 @@ int OnInit()
    RegimeScenarios();
    PressureTrailingScenarios();
    RecoveryScenarios();
+   DurableStateScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
