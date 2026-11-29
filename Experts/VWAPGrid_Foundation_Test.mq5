@@ -1,5 +1,5 @@
 #property version "0.010"
-#property description "Native deterministic T01 scenarios; never sends orders"
+#property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
 
@@ -184,12 +184,49 @@ void BasketPlanScenarios()
          "Broker maximum rejects rather than undersizes");
   }
 
+void AdaptiveMathScenarios()
+  {
+   double volume;
+   Check(VGRecoveryVolume(-12.0,100.0,0.01,0.01,1.0,0.01,volume) &&
+         MathAbs(volume-0.12)<1e-9,"Net recovery requires exactly 0.12 lots");
+   Check(VGRecoveryVolume(-12.01,100.0,0.01,0.01,1.0,0.01,volume) &&
+         MathAbs(volume-0.13)<1e-9,"Net recovery rounds upward without truncating");
+   Check(!VGRecoveryVolume(-12.01,100.0,0.01,0.01,0.12,0.01,volume),
+         "Insufficient maximum volume rejects addition");
+   Check(!VGRecoveryVolume(1.0,0.0,0.01,0.01,1.0,0.01,volume),
+         "Nonpositive per-lot recovery gain rejects addition");
+   Check(VGRecoveryVolume(0.5,100.0,0.01,0.01,1.0,0.01,volume) &&
+         MathAbs(volume-0.01)<1e-9,"Already profitable target keeps base lot");
+   Check(VGWithinLossCap(-100.0,100.0) && !VGWithinLossCap(-100.01,100.0) &&
+         VGWithinLossCap(-10000.0,0.0),"Preventive cap and disabled extra cap");
+   VGPlan plan;
+   ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=6; plan.depth=6; plan.invalidation_index=0;
+   plan.ladder.count=9;
+   for(int i=0;i<9;i++) plan.ladder.prices[i]=70.0+5.0*i;
+   Check(VGSelectCrossedAddition(plan,2,95.1,79.9)==5,
+         "Adverse multi-level crossing selects final crossed level L5");
+   Check(VGSelectCrossedAddition(plan,2,79.9,80.0)==5,
+         "Fresh recovery crossing selects missed L5");
+   Check(VGSelectCrossedAddition(plan,2,79.9,74.9)==6,
+         "Direct L6 after skipped levels");
+   Check(VGSelectCrossedAddition(plan,6,74.9,95.0)==0 &&
+         VGSelectCrossedAddition(plan,5,80.0,90.0)==0,
+         "Deeper fill permanently retires shallower missed levels");
+   Check(VGReachedDepth(plan,75.0)==6,"Structural pressure is independent of fills");
+   plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=8;
+   Check(VGSelectCrossedAddition(plan,2,85.1,100.1)==5 &&
+         VGSelectCrossedAddition(plan,2,100.1,100.0)==5,
+         "SELL adverse and recovery crossing symmetry");
+  }
+
 int OnInit()
   {
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();
    BasketPlanScenarios();
+   AdaptiveMathScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;

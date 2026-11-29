@@ -90,4 +90,44 @@ bool VGRecoveryVolume(const double existing_net,const double gain_per_lot,const 
    return existing_net+volume*gain_per_lot>=-1e-8;
   }
 
+// Select the last eligible crossed level in the direction of displacement.
+// Structural indices grow in the adverse direction for both BUY and SELL.
+// Once a deeper fill is confirmed all lower indices are permanently retired.
+int VGSelectCrossedAddition(const VGPlan &plan,const int deepest,
+                           const double previous,const double current)
+  {
+   if(!VGValidNumber(previous) || !VGValidNumber(current) || previous==current ||
+      deepest<1 || deepest>=plan.depth) return 0;
+   int chosen=0;
+   double price=0.0;
+   for(int level=deepest+1;level<=plan.depth;level++)
+     {
+      const int index=VGLevelIndex(plan,level);
+      if(index<0 || index>=plan.ladder.count) continue;
+      const double p=plan.ladder.prices[index];
+      const bool crossed=(current<previous ? previous>p && current<=p :
+                                               previous<p && current>=p);
+      if(crossed && (chosen==0 || (current<previous ? p<price : p>price)))
+        { chosen=level; price=p; }
+     }
+   return chosen;
+  }
+
+int VGReachedDepth(const VGPlan &plan,const double quote)
+  {
+   int depth=0;
+   for(int i=1;i<=plan.depth;i++)
+     {
+      const double p=plan.ladder.prices[VGLevelIndex(plan,i)];
+      if(plan.direction==VG_BUY ? quote<=p : quote>=p) depth=i;
+     }
+   return depth;
+  }
+
+bool VGWithinLossCap(const double net,const double cap)
+  {
+   return VGValidNumber(net) && VGValidNumber(cap) && cap>=0.0 &&
+          (cap==0.0 || net>=-cap);
+  }
+
 #endif

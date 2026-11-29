@@ -1,5 +1,5 @@
 #property version "0.010"
-#property description "VWAP Adaptive Grid - protected basket development slice"
+#property description "VWAP Adaptive Grid - adaptive basket development slice"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
@@ -63,7 +63,7 @@ int OnInit()
    g_diagnostic_ui=Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                   (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE));
    if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
-   Print("VWAP Grid development: protected basket; adaptive averaging and regime pending. Tester/Demo QA only.");
+   Print("VWAP Grid development: adaptive basket; regime and pressure trailing pending. Tester/Demo QA only.");
    return INIT_SUCCEEDED;
   }
 
@@ -78,6 +78,7 @@ void OnTick()
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset();
+      g_basket.PauseAdds();
       if(g_last_status!="MARKET DATA UNAVAILABLE")
         {
          g_last_status="MARKET DATA UNAVAILABLE";
@@ -87,9 +88,10 @@ void OnTick()
       return;
      }
 
-   // T04 supplies the regime gate; T02 is protected single-entry behavior.
+   // T04 supplies the regime gate. Protection executes before entry evaluation.
    g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,can_start,signal);
    if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder);
+   else if(!can_start) g_basket.ConsiderAddition(tick,macro,true);
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
       PrintFormat("VWAP Grid T01: %s | direction=%s pivot=%s quote=%s",
@@ -104,7 +106,7 @@ void OnTick()
               "Upper: ",DoubleToString(micro.value+Standard_Deviation*micro.sigma,_Digits),
               "  Lower: ",DoubleToString(micro.value-Standard_Deviation*micro.sigma,_Digits),"\n",
               "Pivots: ",IntegerToString(ladder.count)," | ",signal.reason,
-              "\nBasket: ",g_basket.State()," | Regime and averaging pending");
+              "\nBasket: ",g_basket.State()," | Regime and trailing pending");
   }
 
 void OnDeinit(const int reason)
