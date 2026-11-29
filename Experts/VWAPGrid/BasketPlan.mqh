@@ -1,0 +1,93 @@
+#ifndef VWAP_GRID_BASKET_PLAN_MQH
+#define VWAP_GRID_BASKET_PLAN_MQH
+#include "Signals.mqh"
+
+struct VGPlan
+  {
+   VGPivotLadder ladder;
+   VG_DIRECTION direction;
+   int start;
+   int depth;
+   int invalidation_index;
+  };
+
+int VGLevelIndex(const VGPlan &plan,const int level)
+  {
+   if(level<1 || level>plan.depth) return -1;
+   return plan.start-(int)plan.direction*(level-1);
+  }
+
+int VGRecoveryIndex(const VGPlan &plan,const int level,const int offset)
+  {
+   const int entry=VGLevelIndex(plan,level);
+   if(entry<0 || offset<1) return -1;
+   const int index=entry+(int)plan.direction*offset;
+   return index>=0 && index<plan.ladder.count ? index : -1;
+  }
+
+bool VGBuildPlan(const VGPivotLadder &ladder,const VGEntrySignal &signal,
+                 const VGConfig &config,VGPlan &out)
+  {
+   ZeroMemory(out);
+   if(ladder.count<2 || ladder.count>VG_MAX_PIVOTS ||
+      signal.pivot_index<0 || signal.pivot_index>=ladder.count ||
+      (signal.direction!=VG_BUY && signal.direction!=VG_SELL) ||
+      signal.pivot!=ladder.prices[signal.pivot_index]) return false;
+   const int dir=(int)signal.direction;
+   const int adverse=(dir>0 ? signal.pivot_index : ladder.count-1-signal.pivot_index);
+   const int favorable=ladder.count-1-adverse;
+   if(config.invalidation_offset<1 || config.max_levels<1 ||
+      adverse<config.invalidation_offset || favorable<1) return false;
+   int depth=(int)MathMin(config.max_levels,adverse-config.invalidation_offset+1);
+   out.ladder=ladder;
+   out.direction=signal.direction;
+   out.start=signal.pivot_index;
+   for(;depth>=1;depth--)
+     {
+      out.depth=depth;
+      out.invalidation_index=out.start-dir*(depth-1+config.invalidation_offset);
+      if(depth>config.fixed_tp_max && favorable<2) continue;
+      bool valid=true;
+      for(int level=2;level<=depth;level++)
+         if(VGRecoveryIndex(out,level,config.recovery_offset)<0) { valid=false; break; }
+      if(valid) return true;
+     }
+   out.depth=0;
+   return false;
+  }
+
+double VGInvalidation(const VGPlan &plan)
+  {
+   return plan.ladder.prices[plan.invalidation_index];
+  }
+
+bool VGBoundaryReached(const VGPlan &plan,const double close_quote)
+  {
+   return (plan.direction==VG_BUY ? close_quote<=VGInvalidation(plan) :
+                                   close_quote>=VGInvalidation(plan));
+  }
+
+// No order may silently round an unaffordable recovery requirement downward.
+bool VGRoundVolumeUp(const double required,const double minimum,const double maximum,
+                     const double step,double &volume)
+  {
+   volume=0.0;
+   if(!VGValidNumber(required) || !VGValidNumber(minimum) || !VGValidNumber(maximum) ||
+      !VGValidNumber(step) || required<0.0 || minimum<=0.0 || maximum<minimum || step<=0.0)
+      return false;
+   const double steps=MathMax(0.0,MathCeil((MathMax(required,minimum)-minimum)/step-1e-9));
+   volume=NormalizeDouble(minimum+steps*step,8);
+   return volume>=minimum-1e-9 && volume<=maximum+1e-9 && volume+1e-9>=required;
+  }
+
+bool VGRecoveryVolume(const double existing_net,const double gain_per_lot,const double base,
+                      const double minimum,const double maximum,const double step,double &volume)
+  {
+   if(!VGValidNumber(existing_net) || !VGValidNumber(gain_per_lot) ||
+      !VGValidNumber(base) || base<0.0 || gain_per_lot<=0.0) return false;
+   const double needed=MathMax(base,MathMax(0.0,-existing_net/gain_per_lot));
+   if(!VGRoundVolumeUp(needed,minimum,maximum,step,volume)) return false;
+   return existing_net+volume*gain_per_lot>=-1e-8;
+  }
+
+#endif

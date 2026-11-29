@@ -1,7 +1,8 @@
 #property version "0.010"
-#property description "VWAP Adaptive Grid - T01 diagnostic foundation (no orders)"
+#property description "VWAP Adaptive Grid - protected basket development slice"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
+#include "VWAPGrid\BasketEngine.mqh"
 
 input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
 input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
@@ -23,6 +24,7 @@ input bool Show_Visuals=true;
 VGConfig g_config;
 CVGMarketData g_market;
 CVGEntrySignals g_signals;
+CVGBasketEngine g_basket;
 string g_last_status="";
 bool g_diagnostic_ui=false;
 
@@ -60,7 +62,8 @@ int OnInit()
    g_last_status="";
    g_diagnostic_ui=Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                   (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE));
-   Print("VWAP Grid T01: diagnostic signals only; no orders. Regime and basket execution pending.");
+   if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
+   Print("VWAP Grid development: protected basket; adaptive averaging and regime pending. Tester/Demo QA only.");
    return INIT_SUCCEEDED;
   }
 
@@ -70,8 +73,9 @@ void OnTick()
    VGVWAPSnapshot macro,micro;
    VGPivotLadder ladder;
    VGEntrySignal signal;
-   if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask) ||
-      !g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
+   if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask)) return;
+   const bool can_start=g_basket.Manage(tick);
+   if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset();
       if(g_last_status!="MARKET DATA UNAVAILABLE")
@@ -79,13 +83,13 @@ void OnTick()
          g_last_status="MARKET DATA UNAVAILABLE";
          Print("VWAP Grid T01: ",g_last_status);
         }
-      if(g_diagnostic_ui) Comment("VWAP Adaptive Grid | T01\nMARKET DATA UNAVAILABLE\nNo orders");
+      if(g_diagnostic_ui) Comment("VWAP Adaptive Grid | T01\nMARKET DATA UNAVAILABLE\nProtection remains active");
       return;
      }
 
-   // The regime gate is implemented in T04. This diagnostic slice does not
-   // trade, regardless of Market_Regime_Filter or any other input.
-   g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,true,signal);
+   // T04 supplies the regime gate; T02 is protected single-entry behavior.
+   g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,can_start,signal);
+   if(can_start && signal.direction!=VG_NEUTRAL) g_basket.Start(tick,signal,ladder);
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
       PrintFormat("VWAP Grid T01: %s | direction=%s pivot=%s quote=%s",
@@ -94,16 +98,22 @@ void OnTick()
                   signal.pivot_index>=0 ? DoubleToString(signal.quote,_Digits) : "n/a");
    g_last_status=signal.reason;
    if(g_diagnostic_ui)
-      Comment("VWAP Adaptive Grid | T01 | SIGNALS ONLY\n",
+      Comment("VWAP Adaptive Grid | Development\n",
               "Macro VWAP: ",DoubleToString(macro.value,_Digits),"\n",
               "Micro VWAP: ",DoubleToString(micro.value,_Digits),"\n",
               "Upper: ",DoubleToString(micro.value+Standard_Deviation*micro.sigma,_Digits),
               "  Lower: ",DoubleToString(micro.value-Standard_Deviation*micro.sigma,_Digits),"\n",
               "Pivots: ",IntegerToString(ladder.count)," | ",signal.reason,
-              "\nRegime and order execution pending");
+              "\nBasket: ",g_basket.State()," | Regime and averaging pending");
   }
 
 void OnDeinit(const int reason)
   {
+   g_basket.Shutdown();
    if(g_diagnostic_ui) Comment("");
+  }
+
+void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result)
+  {
+   g_basket.TradeChanged();
   }

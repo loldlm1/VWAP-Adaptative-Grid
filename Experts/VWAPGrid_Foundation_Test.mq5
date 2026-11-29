@@ -1,6 +1,7 @@
 #property version "0.010"
 #property description "Native deterministic T01 scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
+#include "VWAPGrid\BasketPlan.mqh"
 
 int g_failures=0;
 int g_checks=0;
@@ -154,12 +155,42 @@ void CrossingScenarios()
    Check(signal.direction==VG_NEUTRAL,"Missing snapshot blocks signal");
   }
 
+void BasketPlanScenarios()
+  {
+   VGPivotLadder l;
+   VGClearLadder(l);
+   l.count=9;
+   for(int i=0;i<9;i++) l.prices[i]=60.0+5.0*i;
+   VGConfig cfg;
+   ZeroMemory(cfg);
+   cfg.max_levels=6; cfg.fixed_tp_max=2; cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGEntrySignal s;
+   s.direction=VG_BUY; s.pivot_index=6; s.pivot=90.0;
+   VGPlan p;
+   const bool valid=VGBuildPlan(l,s,cfg,p);
+   Check(valid && p.depth==6 && VGInvalidation(p)==60.0 && VGLevelIndex(p,6)==1,
+         "BUY structural depth reserves real invalidation");
+   Check(valid && VGRecoveryIndex(p,6,2)==3 && !VGBoundaryReached(p,60.01) &&
+         VGBoundaryReached(p,60.0),"Recovery offset and exact invalidation boundary");
+   s.direction=VG_SELL; s.pivot_index=2; s.pivot=70.0;
+   Check(VGBuildPlan(l,s,cfg,p) && p.depth==6 && VGInvalidation(p)==100.0,
+         "SELL mirrors adverse structure");
+   s.direction=VG_BUY; s.pivot_index=0; s.pivot=60.0;
+   Check(!VGBuildPlan(l,s,cfg,p),"No adverse invalidation rejects plan");
+   double volume;
+   Check(VGRoundVolumeUp(0.021,0.01,1.0,0.01,volume) && MathAbs(volume-0.03)<1e-9,
+         "Required volume rounds upward");
+   Check(!VGRoundVolumeUp(0.101,0.01,0.10,0.01,volume),
+         "Broker maximum rejects rather than undersizes");
+  }
+
 int OnInit()
   {
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();
-   PrintFormat("VWAP GRID T01 NATIVE: %d/%d passed; failures=%d",
+   BasketPlanScenarios();
+   PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
   }
