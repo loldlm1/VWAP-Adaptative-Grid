@@ -90,3 +90,6 @@
 - **Normalized Recovery Distance (NRD):** Favorable price distance from a modeled executable closing quote to net break-even, divided by an observable volatility scale; a geometric diagnostic, not a recovery probability.
 - **Normalized Structural Coverage (NSC):** Structural coverage divided by the same observable volatility scale; distinct from normalized distance to invalidation.
 - **Recovery efficiency frontier:** Feasible candidate geometries not dominated by any other comparable feasible geometry across the selected risk, recovery, exposure and accumulation objectives.
+
+- **Adaptive Spacing Error (ASE):** Greatest absolute logarithmic deviation of adjacent selected-entry spacing from the reference volatility scale; undefined for a single-entry geometry.
+- **Single-entry fallback:** A feasible geometry containing only the initial entry, available when no feasible accumulation geometry exists under the experimental multi-entry preference.
