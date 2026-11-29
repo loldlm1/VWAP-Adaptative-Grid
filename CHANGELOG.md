@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0 — experimental baseline (2026-11-29)
+
+- Anchored closed-M1 VWAP, Classic/Fibonacci/Camarilla pivots and executable quote entry signals.
+- Frozen adaptive grid with monetary recovery sizing, full-plan risk preflight, broker SL and optional per-basket loss cap.
+- Directional KER/BandWidth percentile regime and reversible Grid Freeze; pressure-adaptive trailing-only extensions.
+- Schema-versioned basket recovery, deal-ledger reconciliation, conservative ambiguous-intent handling and per-ticket protection.
+- Pandora chart overlays, informational movable/minimizable dashboard and basket-level research telemetry.
+- Optional local buffered diagnostic CSV (T08 / #10): blocked crossings, preflight categories, owned deal ledger, net excursions and 60-minute post-exit observation.
+- One cumulative native test EA. Owner supplied zero-error compilation and 77/77 passing assertions for source revision 045bb0f; two research runs produced analyzable trading traces.
+
+Accepted by the owner for experimental version control and comparison only. See [validation status](docs/validation.md) and [PR #9](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/9) for outstanding QA, review limitations and known strategy weaknesses. No deployment, GitHub release, Market publication, profitability or real-trading approval is implied.

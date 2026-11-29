@@ -1,0 +1,244 @@
+#ifndef VWAP_GRID_RESEARCH_MQH
+#define VWAP_GRID_RESEARCH_MQH
+#include "BasketState.mqh"
+
+string VGRNum(const double value)
+  { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
+
+string VGRField(const string value)
+  {
+   string escaped=value;
+   StringReplace(escaped,"\"","\"\"");
+   StringReplace(escaped,"\r"," ");
+   StringReplace(escaped,"\n"," ");
+   return "\""+escaped+"\"";
+  }
+
+struct VGRExcursion
+  {
+   bool valid;
+   long first,last,first_be,underwater,unknown;
+   double minimum,maximum,previous;
+   bool previous_valid;
+  };
+
+void VGRObserveNet(VGRExcursion &s,const long now,const bool valid,const double net)
+  {
+   if(s.last>0 && now>=s.last)
+     {
+      if(!s.previous_valid || !valid) s.unknown+=now-s.last;
+      else if(s.previous<0.0) s.underwater+=now-s.last;
+     }
+   s.last=now;
+   s.previous_valid=valid && VGValidNumber(net);
+   if(!s.previous_valid) return;
+   s.previous=net;
+   if(!s.valid)
+     { s.valid=true; s.first=now; s.minimum=net; s.maximum=net; }
+   s.minimum=MathMin(s.minimum,net);
+   s.maximum=MathMax(s.maximum,net);
+   if(net>=0.0 && s.first_be==0) s.first_be=now;
+  }
+
+struct VGRPost
+  {
+   long id,start,last,first_boundary,best_time,worst_time;
+   VG_DIRECTION direction;
+   double reference,volume,boundary,best,worst,best_before_boundary;
+  };
+
+void VGRPostObserve(VGRPost &s,const long now,const double quote)
+  {
+   if(now<s.start || now>s.start+3600000 || !VGValidNumber(quote)) return;
+   const double move=(double)s.direction*(quote-s.reference);
+   s.last=now;
+   if(move>s.best) { s.best=move; s.best_time=now; }
+   if(move<s.worst) { s.worst=move; s.worst_time=now; }
+   if(s.first_boundary==0 &&
+      (s.direction==VG_BUY ? quote<=s.boundary : quote>=s.boundary))
+      s.first_boundary=now;
+   if(s.first_boundary==0) s.best_before_boundary=MathMax(s.best_before_boundary,move);
+  }
+
+class CVGResearch
+  {
+private:
+   int m_file;
+   string m_buffer,m_symbol,m_name;
+   long m_seq,m_time;
+   double m_bid,m_ask;
+   VGRPost m_post[];
+   long m_active;
+   VGRExcursion m_exc;
+   double m_last_volume;
+   long m_last_sample;
+   bool m_started;
+
+   void Flush()
+     {
+      if(m_file==INVALID_HANDLE || StringLen(m_buffer)==0) return;
+      const int expected=StringLen(m_buffer);
+      const uint written=FileWriteString(m_file,m_buffer);
+      m_buffer="";
+      if(written<(uint)expected)
+        {
+         FileClose(m_file); m_file=INVALID_HANDLE;
+         Print("VG RESEARCH: write failed; telemetry disabled, trading unchanged");
+        }
+     }
+
+   void PostResult(const VGRPost &p,const bool complete)
+     {
+      double money_best=EMPTY_VALUE,money_worst=EMPTY_VALUE;
+      if(p.volume>0.0)
+        {
+         double v;
+         if(OrderCalcProfit(VGOrderType(p.direction),m_symbol,p.volume,p.reference,
+                            p.reference+(double)p.direction*p.best,v)) money_best=v;
+         if(OrderCalcProfit(VGOrderType(p.direction),m_symbol,p.volume,p.reference,
+                            p.reference+(double)p.direction*p.worst,v)) money_worst=v;
+        }
+      Event("POST_EXIT",p.id,0,
+            StringFormat("complete=%d;start_ms=%I64d;last_ms=%I64d;direction=%d;reference=%s;volume=%s;boundary=%s;best_move=%s;worst_move=%s;best_before_boundary=%s;boundary_ms=%I64d;best_ms=%I64d;worst_ms=%I64d;gross_best_est=%s;gross_worst_est=%s",
+                         (int)complete,p.start,p.last,(int)p.direction,VGRNum(p.reference),
+                         VGRNum(p.volume),VGRNum(p.boundary),VGRNum(p.best),VGRNum(p.worst),
+                         VGRNum(p.best_before_boundary),p.first_boundary,p.best_time,p.worst_time,
+                         VGRNum(money_best),VGRNum(money_worst)));
+     }
+
+public:
+   CVGResearch(void) { m_file=INVALID_HANDLE; m_started=false; }
+   bool Enabled() { return m_file!=INVALID_HANDLE; }
+
+   void Init(const bool enabled,const string symbol,const VGConfig &c)
+     {
+      if(!enabled || MQLInfoInteger(MQL_OPTIMIZATION)) return;
+      m_symbol=symbol;
+      string safe=symbol;
+      StringReplace(safe,"/","_"); StringReplace(safe,"\\","_");
+      StringReplace(safe,":","_"); StringReplace(safe,"*","_"); StringReplace(safe,"?","_");
+      const string stamp=StringFormat("%I64d_%I64u",(long)TimeLocal(),GetTickCount64());
+      m_name="VWAPGrid_Research_"+safe+"_"+stamp+".csv";
+      if(FileIsExist(m_name,FILE_COMMON))
+         m_name="VWAPGrid_Research_"+safe+"_"+stamp+"_"+IntegerToString((long)GetMicrosecondCount())+".csv";
+      if(FileIsExist(m_name,FILE_COMMON)) { Print("VG RESEARCH: name collision; export disabled"); return; }
+      m_file=FileOpen(m_name,FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON,0,CP_UTF8);
+      if(m_file==INVALID_HANDLE) { Print("VG RESEARCH: cannot open export; trading unchanged"); return; }
+      m_seq=0; m_time=0; m_bid=EMPTY_VALUE; m_ask=EMPTY_VALUE;
+      m_active=0; m_last_volume=0.0; m_last_sample=0; m_started=false;
+      ZeroMemory(m_exc);
+      ArrayResize(m_post,0);
+      m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
+      Event("RUN",0,0,StringFormat("schema=1;version=0.1.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d",
+                  symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
+                  EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
+                  EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
+                  VGRNum(c.initial_lot),c.max_levels,c.fixed_tp_max,c.recovery_offset,c.trailing_offset,
+                  c.invalidation_offset,(int)c.regime_filter,VGRNum(c.loss_cap),
+                  VGRNum(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE)),
+                  VGRNum(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN)),
+                  VGRNum(SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP)),
+                  VGRNum(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX)),
+                  (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),
+                  (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),
+                  VGRNum(AccountInfoDouble(ACCOUNT_BALANCE)),(int)AccountInfoInteger(ACCOUNT_LEVERAGE)));
+      Print("VG RESEARCH: Common\\Files\\",m_name);
+     }
+
+   void Event(const string kind,const long id,const int level,const string detail)
+     {
+      if(!Enabled()) return;
+      m_seq++;
+      m_buffer+=StringFormat("%I64d,%I64d,%I64d,%s,%d,%s,%s,%s\r\n",
+                            m_seq,m_time,id,VGRField(kind),level,VGRNum(m_bid),
+                            VGRNum(m_ask),VGRField(detail));
+      if(StringLen(m_buffer)>=32768) Flush();
+     }
+
+   void Tick(const MqlTick &tick)
+     {
+      if(!Enabled()) return;
+      m_time=tick.time_msc; m_bid=tick.bid; m_ask=tick.ask;
+      for(int i=ArraySize(m_post)-1;i>=0;i--)
+        {
+         VGRPost p=m_post[i];
+         if(m_time>=p.start+3600000)
+           {
+            if(m_time==p.start+3600000)
+               VGRPostObserve(p,m_time,p.direction==VG_BUY ? tick.bid : tick.ask);
+            PostResult(p,true);
+            const int last=ArraySize(m_post)-1;
+            m_post[i]=m_post[last]; ArrayResize(m_post,last);
+           }
+         else
+           {
+            VGRPostObserve(p,m_time,p.direction==VG_BUY ? tick.bid : tick.ask);
+            m_post[i]=p;
+           }
+        }
+     }
+
+   void Net(const long id,const bool valid,const double net,const double volume)
+     {
+      if(!Enabled() || id<=0 || volume<=0.0) return;
+      if(m_active!=id)
+        {
+         if(m_started) Event("BASKET_CENSORED",m_active,0,"reason=identity_changed");
+         m_active=id; ZeroMemory(m_exc); m_started=true; m_last_sample=0;
+        }
+      m_last_volume=volume;
+      const bool new_extreme=valid && (!m_exc.valid || net<m_exc.minimum || net>m_exc.maximum);
+      VGRObserveNet(m_exc,m_time,valid,net);
+      if(m_last_sample==0 || m_time/60000!=m_last_sample/60000 || new_extreme && m_time-m_last_sample>=1000)
+        {
+         Event("NET",id,0,"net="+VGRNum(valid ? net : EMPTY_VALUE)+";volume="+VGRNum(volume));
+         m_last_sample=m_time;
+        }
+     }
+
+   void Closed(const long id,const VG_DIRECTION direction,const double boundary,const double net,
+               const int planned,const int reached,const int filled,const string reason)
+     {
+      if(!Enabled()) return;
+      const bool observed=m_started && m_active==id && m_exc.valid;
+      if(observed) VGRObserveNet(m_exc,m_time,true,net);
+      const double mfe=(observed ? MathMax(0.0,m_exc.maximum) : EMPTY_VALUE);
+      const double mae=(observed ? MathMax(0.0,-m_exc.minimum) : EMPTY_VALUE);
+      Event("BASKET_CLOSED",id,0,StringFormat("reason=%s;net=%s;planned=%d;reached=%d;filled=%d;fill_ratio=%s;mfe=%s;mae=%s;capture=%s;first_sample_ms=%I64d;first_be_ms=%I64d;time_to_be_ms=%I64d;underwater_ms=%I64d;unknown_ms=%I64d",
+            reason,VGRNum(net),planned,reached,filled,VGRNum(planned>0 ? (double)filled/planned : EMPTY_VALUE),
+            VGRNum(mfe),VGRNum(mae),VGRNum(observed && mfe>0.0 && net>0.0 ? net/mfe : EMPTY_VALUE),
+            observed ? m_exc.first : 0,observed ? m_exc.first_be : 0,
+            observed && m_exc.first_be>0 ? m_exc.first_be-m_exc.first : -1,
+            observed ? m_exc.underwater : -1,observed ? m_exc.unknown : -1));
+      VGRPost p;
+      ZeroMemory(p);
+      p.id=id; p.start=m_time; p.last=m_time; p.direction=direction;
+      p.reference=(direction==VG_BUY ? m_bid : m_ask);
+      p.boundary=boundary; p.volume=(m_active==id ? m_last_volume : 0.0);
+      p.best_time=m_time; p.worst_time=m_time;
+      VGRPostObserve(p,m_time,p.reference);
+      int n=ArraySize(m_post);
+      if(n>=256)
+        { PostResult(m_post[0],false); m_post[0]=m_post[n-1]; n--; ArrayResize(m_post,n); }
+      if(ArrayResize(m_post,n+1,32)==n+1) m_post[n]=p;
+      else Event("POST_CENSORED",id,0,"reason=capacity");
+      m_active=0; m_started=false; m_last_volume=0.0;
+     }
+
+   void Shutdown()
+     {
+      if(!Enabled()) return;
+      if(m_started) Event("BASKET_CENSORED",m_active,0,
+         "reason=run_end;mfe="+VGRNum(m_exc.valid ? MathMax(0.0,m_exc.maximum) : EMPTY_VALUE)+
+         ";mae="+VGRNum(m_exc.valid ? MathMax(0.0,-m_exc.minimum) : EMPTY_VALUE));
+      for(int i=0;i<ArraySize(m_post);i++) PostResult(m_post[i],false);
+      Event("RUN_END",0,0,"complete=1");
+      Flush();
+      if(Enabled()) { FileFlush(m_file); FileClose(m_file); m_file=INVALID_HANDLE; }
+      Print("VG RESEARCH: export finished ",m_name);
+     }
+  };
+
+CVGResearch vg_research;
+
+#endif

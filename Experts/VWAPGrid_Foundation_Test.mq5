@@ -1,0 +1,387 @@
+#property version "0.010"
+#property description "Cumulative native deterministic scenarios; never sends orders"
+#include "VWAPGrid\Signals.mqh"
+#include "VWAPGrid\BasketPlan.mqh"
+#include "VWAPGrid\Research.mqh"
+#include "VWAPGrid\MarketRegime.mqh"
+
+int g_failures=0;
+int g_checks=0;
+void Check(const bool ok,const string name)
+  {
+   g_checks++;
+   if(!ok)
+     {
+      g_failures++;
+      Print("FAIL: ",name);
+     }
+   else Print("PASS: ",name);
+  }
+
+void SetBar(MqlRates &r,const datetime time,const double price,const long volume)
+  {
+   ZeroMemory(r);
+   r.time=time;
+   r.open=price;
+   r.high=price;
+   r.low=price;
+   r.close=price;
+   r.tick_volume=volume;
+  }
+
+void WeightedObservations()
+  {
+   MqlRates r[3];
+   const datetime start=D'2026.11.23 10:00:00';
+   SetBar(r[0],start,100.0,1);
+   SetBar(r[1],start+60,104.0,3);
+   // Non-flat OHLC bars distinguish HLC3 from close-only calculations.
+   r[0].high=104.0; r[0].low=97.0; r[0].close=99.0;
+   r[1].high=109.0; r[1].low=101.0; r[1].close=102.0;
+   SetBar(r[2],start+120,1000.0,999);
+   VGVWAPPair pair;
+   VGResetPair(pair);
+   VGVWAPSnapshot m,s;
+   bool ok=VGApplyClosedBars(pair,r,3,start+120,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.macro,start+120,PERIOD_D1,m);
+   VGSnapshot(pair.micro,start+120,PERIOD_H1,s);
+   // Independent weighted arithmetic: (100+3*104)/4=103,
+   // variance=((100-103)^2+3*(104-103)^2)/4=3.
+   Check(ok && m.valid && s.valid && MathAbs(m.value-103.0)<1e-10 &&
+         MathAbs(s.value-103.0)<1e-10 && MathAbs(s.sigma-1.7320508075688772)<1e-10,
+         "Closed observations only; weighted mean 103 and population variance 3");
+   ok=VGApplyClosedBars(pair,r,3,start+120,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.macro,start+120,PERIOD_D1,m);
+   Check(ok && m.valid && MathAbs(m.value-103.0)<1e-10,
+         "Overlapping history does not double count");
+   VGSnapshot(pair.micro,start+3600,PERIOD_H1,s);
+   VGSnapshot(pair.macro,start+3600,PERIOD_D1,m);
+   Check(!s.valid && m.valid,"New micro anchor unavailable before first closed observation");
+   MqlRates next[1];
+   SetBar(next[0],start+3600,110.0,1);
+   ok=VGApplyClosedBars(pair,next,1,start+3660,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.micro,start+3660,PERIOD_H1,s);
+   VGSnapshot(pair.macro,start+3660,PERIOD_D1,m);
+   Check(ok && s.valid && MathAbs(s.value-110.0)<1e-10 && s.sigma==0.0 &&
+         MathAbs(m.value-104.4)<1e-10,"Micro resets independently; macro remains cumulative");
+   VGSnapshot(pair.macro,D'2026.11.24 00:00:00',PERIOD_D1,m);
+   Check(!m.valid,"Macro reset does not carry prior anchor");
+   VGResetPair(pair);
+   SetBar(next[0],start,100.0,0);
+   ok=VGApplyClosedBars(pair,next,1,start+60,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.micro,start+60,PERIOD_H1,s);
+   Check(ok && !s.valid,"Zero volume is not a valid VWAP");
+  }
+
+void PivotVectors()
+  {
+   MqlRates r;
+   ZeroMemory(r);
+   r.time=D'2026.11.23 09:00:00';
+   r.high=110.0;
+   r.low=90.0;
+   r.close=100.0;
+   const datetime anchor=r.time+3600;
+   VGPivotLadder l;
+   bool ok=VGBuildLadder(r,anchor,Classic,0.01,l);
+   Check(ok && l.count==7 && MathAbs(l.prices[0]-60.0)<1e-8 &&
+         MathAbs(l.prices[3]-100.0)<1e-8 && MathAbs(l.prices[6]-140.0)<1e-8,
+         "Classic convention: P=100, S3=60, R3=140");
+   ok=VGBuildLadder(r,anchor,Fibonacci,0.01,l);
+   Check(ok && l.count==7 && MathAbs(l.prices[0]-80.0)<1e-8 &&
+         MathAbs(l.prices[2]-92.36)<1e-8 && MathAbs(l.prices[5]-112.36)<1e-8,
+         "Fibonacci ordered real levels");
+   r.close=105.0; // P would be 101.666..., not C.
+   ok=VGBuildLadder(r,anchor,Camarilla,0.01,l);
+   Check(ok && l.count==9 && MathAbs(l.prices[0]-94.0)<1e-8 &&
+         MathAbs(l.prices[4]-105.0)<1e-8 && MathAbs(l.prices[8]-116.0)<1e-8,
+         "Camarilla uses C and eight references, not conventional P");
+   ok=VGBuildLadder(r,anchor,Camarilla,5.0,l);
+   Check(ok && l.count==5,"Tick-size normalization deduplicates distinct theoretical pivots");
+   r.high=r.low;
+   Check(!VGBuildLadder(r,anchor,Classic,0.01,l),"Invalid range rejected");
+  }
+
+void CrossingScenarios()
+  {
+   CVGEntrySignals engine;
+   VGPivotLadder ladder;
+   VGClearLadder(ladder);
+   ladder.period=D'2026.11.23 10:00:00';
+   ladder.source=ladder.period-3600;
+   ladder.count=3;
+   ladder.prices[0]=95.0;
+   ladder.prices[1]=100.0;
+   ladder.prices[2]=105.0;
+   VGVWAPSnapshot macro,micro;
+   macro.valid=true; macro.value=90.0; macro.sigma=1.0; macro.anchor=ladder.period;
+   micro.valid=true; micro.value=110.0; micro.sigma=2.0; micro.anchor=ladder.period;
+   VGEntrySignal signal;
+   engine.Evaluate(106.0,106.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Initial quote establishes baseline");
+   engine.Evaluate(94.7,94.9,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_BUY && signal.pivot==95.0 && signal.quote==94.9,
+         "Downward multi-level BUY uses last eligible crossed pivot and Ask");
+   engine.Evaluate(94.7,94.9,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Stationary quote cannot duplicate signal");
+   engine.Evaluate(105.8,106.0,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Initial BUY cannot trigger on upward crossing");
+   engine.Evaluate(99.8,100.0,macro,micro,ladder,BANDS,2.0,false,signal);
+   engine.Evaluate(94.7,94.9,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Restored eligibility does not replay missed crossing");
+
+   engine.Reset();
+   macro.value=120.0;
+   micro.value=90.0;
+   engine.Evaluate(94.0,94.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   engine.Evaluate(105.0,105.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_SELL && signal.pivot==105.0 && signal.quote==105.0,
+         "Upward multi-level SELL uses last eligible crossed pivot and Bid");
+   ladder.period+=3600;
+   engine.Evaluate(94.0,94.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Changed ladder establishes new baseline");
+
+   engine.Reset();
+   macro.value=90.0;
+   micro.value=102.0;
+   micro.sigma=2.0;
+   engine.Evaluate(100.8,101.0,macro,micro,ladder,BANDS,2.0,true,signal);
+   engine.Evaluate(99.8,100.0,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"BANDS excludes a pivot inside lower envelope");
+   engine.Reset();
+   engine.Evaluate(100.8,101.0,macro,micro,ladder,VWAP,2.0,true,signal);
+   engine.Evaluate(99.8,100.0,macro,micro,ladder,VWAP,2.0,true,signal);
+   Check(signal.direction==VG_BUY && signal.pivot==100.0,"VWAP mode permits eligible pivot below mean");
+   micro.valid=false;
+   engine.Evaluate(99.0,99.2,macro,micro,ladder,VWAP,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Missing snapshot blocks signal");
+  }
+
+void BasketPlanScenarios()
+  {
+   VGPivotLadder l;
+   VGClearLadder(l);
+   l.count=9;
+   for(int i=0;i<9;i++) l.prices[i]=60.0+5.0*i;
+   VGConfig cfg;
+   ZeroMemory(cfg);
+   cfg.max_levels=6; cfg.fixed_tp_max=2; cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGEntrySignal s;
+   s.direction=VG_BUY; s.pivot_index=6; s.pivot=90.0;
+   VGPlan p;
+   const bool valid=VGBuildPlan(l,s,cfg,p);
+   Check(valid && p.depth==6 && VGInvalidation(p)==60.0 && VGLevelIndex(p,6)==1,
+         "BUY structural depth reserves real invalidation");
+   Check(valid && VGRecoveryIndex(p,6,2)==3 && !VGBoundaryReached(p,60.01) &&
+         VGBoundaryReached(p,60.0),"Recovery offset and exact invalidation boundary");
+   s.direction=VG_SELL; s.pivot_index=2; s.pivot=70.0;
+   Check(VGBuildPlan(l,s,cfg,p) && p.depth==6 && VGInvalidation(p)==100.0,
+         "SELL mirrors adverse structure");
+   s.direction=VG_BUY; s.pivot_index=0; s.pivot=60.0;
+   Check(!VGBuildPlan(l,s,cfg,p),"No adverse invalidation rejects plan");
+   double volume;
+   Check(VGRoundVolumeUp(0.021,0.01,1.0,0.01,volume) && MathAbs(volume-0.03)<1e-9,
+         "Required volume rounds upward");
+   Check(!VGRoundVolumeUp(0.101,0.01,0.10,0.01,volume),
+         "Broker maximum rejects rather than undersizes");
+  }
+
+void AdaptiveMathScenarios()
+  {
+   double volume;
+   Check(VGRecoveryVolume(-12.0,100.0,0.01,0.01,1.0,0.01,volume) &&
+         MathAbs(volume-0.12)<1e-9,"Net recovery requires exactly 0.12 lots");
+   Check(VGRecoveryVolume(-12.01,100.0,0.01,0.01,1.0,0.01,volume) &&
+         MathAbs(volume-0.13)<1e-9,"Net recovery rounds upward without truncating");
+   Check(!VGRecoveryVolume(-12.01,100.0,0.01,0.01,0.12,0.01,volume),
+         "Insufficient maximum volume rejects addition");
+   Check(!VGRecoveryVolume(1.0,0.0,0.01,0.01,1.0,0.01,volume),
+         "Nonpositive per-lot recovery gain rejects addition");
+   Check(VGRecoveryVolume(0.5,100.0,0.01,0.01,1.0,0.01,volume) &&
+         MathAbs(volume-0.01)<1e-9,"Already profitable target keeps base lot");
+   Check(VGWithinLossCap(-100.0,100.0) && !VGWithinLossCap(-100.01,100.0) &&
+         VGWithinLossCap(-10000.0,0.0),"Preventive cap and disabled extra cap");
+   VGPlan plan;
+   ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=6; plan.depth=6; plan.invalidation_index=0;
+   plan.ladder.count=9;
+   for(int i=0;i<9;i++) plan.ladder.prices[i]=70.0+5.0*i;
+   Check(VGSelectCrossedAddition(plan,2,95.1,79.9)==5,
+         "Adverse multi-level crossing selects final crossed level L5");
+   Check(VGSelectCrossedAddition(plan,2,79.9,80.0)==5,
+         "Fresh recovery crossing selects missed L5");
+   Check(VGSelectCrossedAddition(plan,2,79.9,74.9)==6,
+         "Direct L6 after skipped levels");
+   Check(VGSelectCrossedAddition(plan,6,74.9,95.0)==0 &&
+         VGSelectCrossedAddition(plan,5,80.0,90.0)==0,
+         "Deeper fill permanently retires shallower missed levels");
+   Check(VGReachedDepth(plan,75.0)==6,"Structural pressure is independent of fills");
+   plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=8;
+   Check(VGSelectCrossedAddition(plan,2,85.1,100.1)==5 &&
+         VGSelectCrossedAddition(plan,2,100.1,100.0)==5,
+         "SELL adverse and recovery crossing symmetry");
+  }
+
+void RegimeScenarios()
+  {
+   double values[20];
+   for(int i=0;i<20;i++) values[i]=(double)(20-i);
+   double p80;
+   Check(VGNearestRank80(values,20,p80) && p80==16.0,
+         "Nearest-rank P80 uses rank 16 of 20");
+   double closes[11];
+   for(int i=0;i<11;i++) closes[i]=100.0-(double)i;
+   double ker;
+   Check(VGSignedKER(closes,11,ker) && ker==-1.0,"Signed KER adverse downward path");
+   for(int i=0;i<11;i++) closes[i]=100.0;
+   Check(VGSignedKER(closes,11,ker) && ker==0.0,"Flat valid KER is zero");
+   VGRegimeDecision buy,sell;
+   ZeroMemory(buy); ZeroMemory(sell);
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.2,0.1,19);
+   Check(!buy.known,"Fewer than 20 comparable observations stays warmup");
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.2,0.1,20);
+   VGRegimeObserve(sell,VG_SELL,-0.8,0.2,0.1,20);
+   Check(buy.known && buy.frozen && sell.known && !sell.frozen,"Freeze is directional");
+   VGRegimeObserve(sell,VG_SELL,0.8,0.1,0.1,20);
+   Check(!sell.frozen,"Expansion equal to P80 does not freeze");
+   VGRegimeObserve(sell,VG_SELL,0.8,-0.01,-0.02,20);
+   Check(!sell.frozen,"Compression never triggers freeze");
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.05,0.1,20);
+   Check(buy.frozen && buy.normal_count==1,"One normal bar does not thaw");
+   VGRegimeUnknown(buy);
+   VGRegimeObserve(buy,VG_BUY,-0.8,0.05,0.1,20);
+   Check(buy.frozen && buy.normal_count==1,"Missing observations do not count toward thaw");
+   VGRegimeObserve(buy,VG_BUY,0.0,0.05,0.1,20);
+   Check(buy.known && !buy.frozen,"Two valid normal bars thaw directional gate");
+  }
+
+void PressureTrailingScenarios()
+  {
+   VGPlan plan;
+   ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=6; plan.depth=6; plan.invalidation_index=0;
+   plan.ladder.count=9;
+   for(int i=0;i<9;i++) plan.ladder.prices[i]=60.0+5.0*i;
+   double price;
+   long reached=VGTrailReached(plan,3,85.0);
+   Check(reached==5 && VGTrailReference(plan,reached-1,price) && price==80.0,
+         "BUY trailing follows reached real reference with one-level offset");
+   reached=VGTrailReached(plan,3,110.0);
+   Check(reached==10 && VGTrailReference(plan,reached-1,price) && price==105.0,
+         "BUY trailing extends beyond last pivot at last spacing");
+   Check(VGTrailReached(plan,3,80.0)==-1,"Entry reference alone is not a favorable reach");
+   Check(!VGTrailImproves(VG_BUY,true,100.0,95.0) &&
+         VGTrailImproves(VG_BUY,true,100.0,105.0),"BUY group stop never loosens");
+   plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=8;
+   reached=VGTrailReached(plan,3,50.0);
+   Check(reached==10 && VGTrailReference(plan,reached-1,price) && price==55.0,
+         "SELL mirrored extension follows last real spacing");
+   Check(!VGTrailImproves(VG_SELL,true,60.0,65.0) &&
+         VGTrailImproves(VG_SELL,true,60.0,55.0),"SELL group stop never loosens");
+   Check(!VGTrailCanArm(false,10.0,true) && !VGTrailCanArm(true,-0.01,true) &&
+         !VGTrailCanArm(true,10.0,false) && VGTrailCanArm(true,0.0,true),
+         "Trailing arm requires estimable costs, nonnegative net and broker-valid stop");
+   Check(VGTrailReference(plan,0,price) && price==100.0 &&
+         VGLevelIndex(plan,6)==7 && VGInvalidation(plan)==100.0,
+         "Synthetic trailing references do not change adverse plan");
+  }
+
+void RecoveryScenarios()
+  {
+   int mask=0,deepest=0;
+   Check(VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1 && deepest==1,
+         "First real fill consumes one structural level");
+   Check(!VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1,
+         "Multiple deals or repeated reconciliation cannot consume a level twice");
+   Check(VGRegisterLevel(5,mask,deepest) && VGCountLevels(mask)==2 && deepest==5 && mask==17,
+         "Missed levels do not inflate executed count");
+   Check(!VGRegisterLevel(0,mask,deepest) && !VGRegisterLevel(10,mask,deepest) &&
+         VGCountLevels(mask)==2,"Invalid structural identities cannot change exposure count");
+  }
+
+void DurableStateScenarios()
+  {
+   VGBasketRecord r;
+   ZeroMemory(r);
+   r.schema=4; r.phase=VG_FLAT; r.trail_reached=-1;
+   Check(VGValidateBasketRecord(r),"Empty durable state is valid");
+   r.phase=VG_ACTIVE; r.identity=123;
+   r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
+   r.plan.invalidation_index=0; r.plan.ladder.count=9;
+   for(int i=0;i<9;i++) r.plan.ladder.prices[i]=60.0+5.0*i;
+   r.recovery_offset=2; r.trailing_offset=1; r.fixed_tp_max=2; r.base_lot=0.01;
+   r.executed=2; r.deepest=5; r.reached=5; r.filled_mask=17;
+   r.member_count=2; r.ids[0]=10; r.ids[1]=20;
+   r.levels[0]=1; r.levels[1]=5; r.volumes[0]=0.01; r.volumes[1]=0.03;
+   Check(VGValidateBasketRecord(r),"Recovered basket preserves frozen structure and skipped levels");
+   r.ids[1]=10;
+   Check(!VGValidateBasketRecord(r),"Duplicate position identifiers reject persisted state");
+   r.ids[1]=20; r.executed=5;
+   Check(!VGValidateBasketRecord(r),"Structural depth cannot masquerade as executed count");
+   r.executed=2; r.plan.invalidation_index=2;
+   Check(!VGValidateBasketRecord(r),"Recovery rejects invalidation inside planned entry range");
+   r.plan.invalidation_index=0; r.pending_level=6;
+   Check(!VGValidateBasketRecord(r),"Pending intent without durable time is invalid");
+   r.pending_time=D'2026.11.23 10:00:00';
+   Check(VGValidateBasketRecord(r),"Durable pending addition does not consume a level");
+   Check(!VGCloseResolved(false,false,0.10,0.06,0.0,true,TRADE_RETCODE_TIMEOUT),
+         "Unknown partial close cannot be blindly retried");
+   Check(VGCloseResolved(true,true,0.10,0.06,0.04,true,TRADE_RETCODE_DONE_PARTIAL),
+         "Terminal partial close with actual volume reconciles remaining exposure");
+   Check(!VGCloseResolved(true,false,0.10,0.0,0.10,true,TRADE_RETCODE_PLACED),
+         "Working close order blocks next exposure despite absent position");
+   Check(VGCloseResolved(false,false,0.10,0.0,0.0,true,TRADE_RETCODE_TIMEOUT) &&
+         !VGCloseResolved(false,false,0.10,0.0,0.0,false,TRADE_RETCODE_TIMEOUT),
+         "Unknown full close requires deal evidence");
+  }
+
+void ResearchScenarios()
+  {
+   VGRExcursion x;
+   ZeroMemory(x);
+   VGRObserveNet(x,1000,true,-5.0);
+   VGRObserveNet(x,2000,true,3.0);
+   VGRObserveNet(x,3000,true,8.0);
+   Check(x.valid && x.minimum==-5.0 && x.maximum==8.0 && x.first_be==2000 &&
+         x.underwater==1000,"Research net excursions and underwater timing");
+   VGRObserveNet(x,4000,false,0.0);
+   VGRObserveNet(x,5000,true,-2.0);
+   Check(x.unknown==2000 && x.underwater==1000 && x.maximum==8.0,
+         "Missing net samples are not treated as profit or known time");
+   VGRPost p;
+   ZeroMemory(p);
+   p.start=1000; p.direction=VG_BUY; p.reference=100.0; p.boundary=95.0;
+   VGRPostObserve(p,2000,104.0);
+   VGRPostObserve(p,3000,94.0);
+   VGRPostObserve(p,4000,110.0);
+   Check(p.best==10.0 && p.worst==-6.0 && p.first_boundary==3000 &&
+         p.best_before_boundary==4.0 && p.best_time==4000,
+         "Post-exit favorable excursion after boundary is distinguished");
+   VGRPostObserve(p,3601001,200.0);
+   Check(p.best==10.0 && p.last==4000,"Post-exit horizon excludes later prices");
+   ZeroMemory(p);
+   p.start=1000; p.direction=VG_SELL; p.reference=100.0; p.boundary=105.0;
+   VGRPostObserve(p,2000,96.0);
+   VGRPostObserve(p,3000,106.0);
+   VGRPostObserve(p,4000,90.0);
+   Check(p.best==10.0 && p.worst==-6.0 && p.first_boundary==3000 &&
+         p.best_before_boundary==4.0,"SELL post-exit excursion mirrors BUY");
+  }
+
+int OnInit()
+  {
+   WeightedObservations();
+   PivotVectors();
+   CrossingScenarios();
+   BasketPlanScenarios();
+   AdaptiveMathScenarios();
+   RegimeScenarios();
+   PressureTrailingScenarios();
+   RecoveryScenarios();
+   DurableStateScenarios();
+   ResearchScenarios();
+   PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
+               g_checks-g_failures,g_checks,g_failures);
+   return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
+  }
+void OnTick() {}

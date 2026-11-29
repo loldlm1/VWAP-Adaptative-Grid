@@ -2,7 +2,7 @@
 
 A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pullbacks in the macro VWAP direction, build exposure at frozen pivot levels, and capture recoveries through pressure-adaptive basket exits.
 
-**Status:** concept baseline; no EA implementation, backtest evidence, or live-trading approval yet.
+**Status:** v0.1.0 — owner-accepted experimental baseline ([Story #1](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/1), [PR #9](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/9)). All eight implementation slices, including T08 research telemetry, are delivered. Both EAs compiled with zero errors; the cumulative native runner reported 77/77 passed at source revision `045bb0f`. Two XAUUSD real-tick research exports were analyzed. See [validation status](docs/validation.md) for explicitly deferred checks. Not a live-trading release or evidence of a validated edge.
 
 ## Start here
 
@@ -11,10 +11,14 @@ A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pul
 - [Validation plan](docs/validation.md): acceptance seams and research protocol.
 - [GLOSSARY.md](GLOSSARY.md): shared domain language.
 
-The native Matt plugin is managed by the developer's active Codex home, not vendored here. GitHub Issues is the canonical tracker for approved specs and tickets. This initial concept is not a published implementation spec.
+Development is conducted in ChatGPT chat with GitHub, following the pinned Matt workflow instructions. The native plugin and private global setup are not vendored here. See [engineering reference](docs/engineering-reference.md) for the Chu-derived design conventions. GitHub Issues is the canonical tracker for approved specs and tickets. The approved functional design is published as [Story #1](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/1). Use the [cumulative native QA instructions](docs/t01-native-check.md) with the single test EA.
 
 ## Scope and risk
 
 MQL5 / MT5, one deterministic engine, no runtime AI, no arbitrary martingale multiplier. Starting at broker minimum volume does not cap basket loss. Gaps, slippage, costs and sustained trends can produce substantial losses. Research results must establish whether the hypothesis is viable before live use.
 
 Repository name retains its original spelling; project documentation uses "Adaptive".
+
+### Research diagnostics (T08)
+
+Enable `Research_Debug` in a single real-tick tester run to export a local CSV. See [research export](docs/research-export.md). Default false; excluded from optimization.

@@ -12,4 +12,4 @@ Snapshot the pivot ladder from the prior closed pivot candle when initiating a b
 
 ## Consequences
 
-Finite pivot ladders constrain usable depth. Missing references require reduced planned depth or signal rejection rather than fabricated levels. Freeze does not move the original invalidation. A precise trailing-edge policy must be specified before implementation. Engine state and decision traces must be comparable with rendering enabled or disabled.
+Finite pivot ladders constrain usable depth. Missing references require reduced planned depth or signal rejection rather than fabricated levels. Freeze does not move the original invalidation. Approved in round 2 (Q13): exit-only trailing steps beyond the last favorable pivot use the fixed distance between the last two distinct favorable real pivots; they never expand the frozen entry or invalidation ladder. Engine state and decision traces must be comparable with rendering enabled or disabled.
