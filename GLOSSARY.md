@@ -64,3 +64,7 @@
 - **Effective risk budget:** The smaller of the equity-derived budget and an enabled absolute monetary loss cap, or the equity-derived budget alone when that cap is disabled.
 - **Candidate plan:** A prospective contiguous sequence of real entry levels and its own reserved invalidation, evaluated before selecting the basket's frozen plan.
 - **Risk-normalized planning:** Selection of a structurally valid basket plan under a frozen monetary risk budget and execution feasibility constraints.
+- **Maximum feasible depth:** The greatest candidate depth satisfying all required structural, recovery, risk and execution constraints; not the deepest possible ladder or the candidate closest to consuming the budget.
+- **Fill subsequence:** An increasing sequence of potentially executed grid levels starting at L1, which can omit intermediate levels or terminate before the planned depth.
+- **Risk utilization:** Projected basket loss divided by its effective risk budget; a diagnostic measure, not a target to maximize.
+- **Projected risk overrun:** An estimated loss at the frozen invalidation exceeding the effective budget, distinct from an observed net loss reaching the reactive closing threshold.
