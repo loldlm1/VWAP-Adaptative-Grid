@@ -1,0 +1,109 @@
+#property version "0.010"
+#property description "VWAP Adaptive Grid - T01 diagnostic foundation (no orders)"
+#include "VWAPGrid\MarketData.mqh"
+#include "VWAPGrid\Signals.mqh"
+
+input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
+input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
+input ENUM_TIMEFRAMES Micro_Timeframe=PERIOD_M3;
+input VG_PIVOT_TYPE Pivot_Type=Camarilla;
+input VG_ENTRY_MODE Entry_Mode=BANDS;
+input double Standard_Deviation=2.0;
+input double Initial_Lot=0.0;
+input int Grid_Max_Levels=6;
+input int Fixed_TP_Max_Level=2;
+input int Recovery_Offset_Levels=2;
+input int Trailing_Offset_Levels=1;
+input int Invalidation_Offset_Levels=1;
+input bool Market_Regime_Filter=true;
+input double Max_Grid_Loss_Money=0.0;
+input ulong Magic_Number=26112801;
+input bool Show_Visuals=true;
+
+VGConfig g_config;
+CVGMarketData g_market;
+CVGEntrySignals g_signals;
+string g_last_status="";
+bool g_diagnostic_ui=false;
+
+int OnInit()
+  {
+   g_config.macro_tf=Macro_Timeframe;
+   g_config.pivot_tf=Pivot_Timeframe;
+   g_config.micro_tf=Micro_Timeframe;
+   g_config.pivot_type=Pivot_Type;
+   g_config.entry_mode=Entry_Mode;
+   g_config.deviation=Standard_Deviation;
+   g_config.initial_lot=Initial_Lot;
+   g_config.max_levels=Grid_Max_Levels;
+   g_config.fixed_tp_max=Fixed_TP_Max_Level;
+   g_config.recovery_offset=Recovery_Offset_Levels;
+   g_config.trailing_offset=Trailing_Offset_Levels;
+   g_config.invalidation_offset=Invalidation_Offset_Levels;
+   g_config.regime_filter=Market_Regime_Filter;
+   g_config.loss_cap=Max_Grid_Loss_Money;
+   g_config.magic=Magic_Number;
+   g_config.show_visuals=Show_Visuals;
+   string reason;
+   if(!VGValidateConfig(g_config,reason))
+     {
+      Print("VWAP Grid: ",reason);
+      return INIT_PARAMETERS_INCORRECT;
+     }
+   if(AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
+     {
+      Print("VWAP Grid: hedging account required");
+      return INIT_FAILED;
+     }
+   g_market.Reset();
+   g_signals.Reset();
+   g_last_status="";
+   g_diagnostic_ui=Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
+                  (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE));
+   Print("VWAP Grid T01: diagnostic signals only; no orders. Regime and basket execution pending.");
+   return INIT_SUCCEEDED;
+  }
+
+void OnTick()
+  {
+   MqlTick tick;
+   VGVWAPSnapshot macro,micro;
+   VGPivotLadder ladder;
+   VGEntrySignal signal;
+   if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask) ||
+      !g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
+     {
+      g_signals.Reset();
+      if(g_last_status!="MARKET DATA UNAVAILABLE")
+        {
+         g_last_status="MARKET DATA UNAVAILABLE";
+         Print("VWAP Grid T01: ",g_last_status);
+        }
+      if(g_diagnostic_ui) Comment("VWAP Adaptive Grid | T01\nMARKET DATA UNAVAILABLE\nNo orders");
+      return;
+     }
+
+   // The regime gate is implemented in T04. This diagnostic slice does not
+   // trade, regardless of Market_Regime_Filter or any other input.
+   g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,true,signal);
+   if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
+      (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
+      PrintFormat("VWAP Grid T01: %s | direction=%s pivot=%s quote=%s",
+                  signal.reason,EnumToString(signal.direction),
+                  signal.pivot_index>=0 ? DoubleToString(signal.pivot,_Digits) : "n/a",
+                  signal.pivot_index>=0 ? DoubleToString(signal.quote,_Digits) : "n/a");
+   g_last_status=signal.reason;
+   if(g_diagnostic_ui)
+      Comment("VWAP Adaptive Grid | T01 | SIGNALS ONLY\n",
+              "Macro VWAP: ",DoubleToString(macro.value,_Digits),"\n",
+              "Micro VWAP: ",DoubleToString(micro.value,_Digits),"\n",
+              "Upper: ",DoubleToString(micro.value+Standard_Deviation*micro.sigma,_Digits),
+              "  Lower: ",DoubleToString(micro.value-Standard_Deviation*micro.sigma,_Digits),"\n",
+              "Pivots: ",IntegerToString(ladder.count)," | ",signal.reason,
+              "\nRegime and order execution pending");
+  }
+
+void OnDeinit(const int reason)
+  {
+   if(g_diagnostic_ui) Comment("");
+  }

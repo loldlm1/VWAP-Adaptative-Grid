@@ -1,0 +1,162 @@
+#property version "0.010"
+#property description "Native deterministic T01 scenarios; never sends orders"
+#include "VWAPGrid\Signals.mqh"
+
+int g_failures=0;
+int g_checks=0;
+void Check(const bool ok,const string name)
+  {
+   g_checks++;
+   if(!ok)
+     {
+      g_failures++;
+      Print("FAIL: ",name);
+     }
+   else Print("PASS: ",name);
+  }
+
+void SetBar(MqlRates &r,const datetime time,const double price,const long volume)
+  {
+   ZeroMemory(r);
+   r.time=time;
+   r.open=price;
+   r.high=price;
+   r.low=price;
+   r.close=price;
+   r.tick_volume=volume;
+  }
+
+void WeightedObservations()
+  {
+   MqlRates r[3];
+   const datetime start=D'2026.11.23 10:00:00';
+   SetBar(r[0],start,100.0,1);
+   SetBar(r[1],start+60,104.0,3);
+   SetBar(r[2],start+120,1000.0,999);
+   VGVWAPPair pair;
+   VGResetPair(pair);
+   VGVWAPSnapshot m,s;
+   bool ok=VGApplyClosedBars(pair,r,3,start+120,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.macro,start+120,PERIOD_D1,m);
+   VGSnapshot(pair.micro,start+120,PERIOD_H1,s);
+   // Independent weighted arithmetic: (100+3*104)/4=103,
+   // variance=((100-103)^2+3*(104-103)^2)/4=3.
+   Check(ok && m.valid && s.valid && MathAbs(m.value-103.0)<1e-10 &&
+         MathAbs(s.value-103.0)<1e-10 && MathAbs(s.sigma-1.7320508075688772)<1e-10,
+         "Closed observations only; weighted mean 103 and population variance 3");
+   ok=VGApplyClosedBars(pair,r,3,start+120,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.macro,start+120,PERIOD_D1,m);
+   Check(ok && m.valid && MathAbs(m.value-103.0)<1e-10,
+         "Overlapping history does not double count");
+   VGSnapshot(pair.micro,start+3600,PERIOD_H1,s);
+   VGSnapshot(pair.macro,start+3600,PERIOD_D1,m);
+   Check(!s.valid && m.valid,"New micro anchor unavailable before first closed observation");
+   MqlRates next[1];
+   SetBar(next[0],start+3600,110.0,1);
+   ok=VGApplyClosedBars(pair,next,1,start+3660,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.micro,start+3660,PERIOD_H1,s);
+   VGSnapshot(pair.macro,start+3660,PERIOD_D1,m);
+   Check(ok && s.valid && MathAbs(s.value-110.0)<1e-10 && s.sigma==0.0 &&
+         MathAbs(m.value-104.4)<1e-10,"Micro resets independently; macro remains cumulative");
+   VGSnapshot(pair.macro,D'2026.11.24 00:00:00',PERIOD_D1,m);
+   Check(!m.valid,"Macro reset does not carry prior anchor");
+   VGResetPair(pair);
+   SetBar(next[0],start,100.0,0);
+   ok=VGApplyClosedBars(pair,next,1,start+60,PERIOD_D1,PERIOD_H1);
+   VGSnapshot(pair.micro,start+60,PERIOD_H1,s);
+   Check(ok && !s.valid,"Zero volume is not a valid VWAP");
+  }
+
+void PivotVectors()
+  {
+   MqlRates r;
+   ZeroMemory(r);
+   r.time=D'2026.11.23 09:00:00';
+   r.high=110.0;
+   r.low=90.0;
+   r.close=100.0;
+   const datetime anchor=r.time+3600;
+   VGPivotLadder l;
+   bool ok=VGBuildLadder(r,anchor,Classic,0.01,l);
+   Check(ok && l.count==7 && MathAbs(l.prices[0]-60.0)<1e-8 &&
+         MathAbs(l.prices[3]-100.0)<1e-8 && MathAbs(l.prices[6]-140.0)<1e-8,
+         "Classic convention: P=100, S3=60, R3=140");
+   ok=VGBuildLadder(r,anchor,Fibonacci,0.01,l);
+   Check(ok && l.count==7 && MathAbs(l.prices[0]-80.0)<1e-8 &&
+         MathAbs(l.prices[2]-92.36)<1e-8 && MathAbs(l.prices[5]-112.36)<1e-8,
+         "Fibonacci ordered real levels");
+   ok=VGBuildLadder(r,anchor,Camarilla,0.01,l);
+   Check(ok && l.count==9 && MathAbs(l.prices[0]-89.0)<1e-8 &&
+         MathAbs(l.prices[4]-100.0)<1e-8 && MathAbs(l.prices[8]-111.0)<1e-8,
+         "Camarilla uses C and eight references");
+   ok=VGBuildLadder(r,anchor,Camarilla,5.0,l);
+   Check(ok && l.count==5,"Tick-size normalization deduplicates distinct theoretical pivots");
+   r.high=r.low;
+   Check(!VGBuildLadder(r,anchor,Classic,0.01,l),"Invalid range rejected");
+  }
+
+void CrossingScenarios()
+  {
+   CVGEntrySignals engine;
+   VGPivotLadder ladder;
+   VGClearLadder(ladder);
+   ladder.period=D'2026.11.23 10:00:00';
+   ladder.source=ladder.period-3600;
+   ladder.count=3;
+   ladder.prices[0]=95.0;
+   ladder.prices[1]=100.0;
+   ladder.prices[2]=105.0;
+   VGVWAPSnapshot macro,micro;
+   macro.valid=true; macro.value=90.0; macro.sigma=1.0; macro.anchor=ladder.period;
+   micro.valid=true; micro.value=110.0; micro.sigma=2.0; micro.anchor=ladder.period;
+   VGEntrySignal signal;
+   engine.Evaluate(106.0,106.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Initial quote establishes baseline");
+   engine.Evaluate(94.7,94.9,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_BUY && signal.pivot==95.0 && signal.quote==94.9,
+         "Downward multi-level BUY uses last eligible crossed pivot and Ask");
+   engine.Evaluate(94.7,94.9,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Stationary quote cannot duplicate signal");
+   engine.Evaluate(105.8,106.0,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Initial BUY cannot trigger on upward crossing");
+   engine.Evaluate(99.8,100.0,macro,micro,ladder,BANDS,2.0,false,signal);
+   engine.Evaluate(94.7,94.9,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Restored eligibility does not replay missed crossing");
+
+   engine.Reset();
+   macro.value=120.0;
+   micro.value=90.0;
+   engine.Evaluate(94.0,94.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   engine.Evaluate(105.0,105.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_SELL && signal.pivot==105.0 && signal.quote==105.0,
+         "Upward multi-level SELL uses last eligible crossed pivot and Bid");
+   ladder.period+=3600;
+   engine.Evaluate(94.0,94.2,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Changed ladder establishes new baseline");
+
+   engine.Reset();
+   macro.value=90.0;
+   micro.value=102.0;
+   micro.sigma=2.0;
+   engine.Evaluate(100.8,101.0,macro,micro,ladder,BANDS,2.0,true,signal);
+   engine.Evaluate(99.8,100.0,macro,micro,ladder,BANDS,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"BANDS excludes a pivot inside lower envelope");
+   engine.Reset();
+   engine.Evaluate(100.8,101.0,macro,micro,ladder,VWAP,2.0,true,signal);
+   engine.Evaluate(99.8,100.0,macro,micro,ladder,VWAP,2.0,true,signal);
+   Check(signal.direction==VG_BUY && signal.pivot==100.0,"VWAP mode permits eligible pivot below mean");
+   micro.valid=false;
+   engine.Evaluate(99.0,99.2,macro,micro,ladder,VWAP,2.0,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Missing snapshot blocks signal");
+  }
+
+int OnInit()
+  {
+   WeightedObservations();
+   PivotVectors();
+   CrossingScenarios();
+   PrintFormat("VWAP GRID T01 NATIVE: %d/%d passed; failures=%d",
+               g_checks-g_failures,g_checks,g_failures);
+   return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
+  }
+void OnTick() {}

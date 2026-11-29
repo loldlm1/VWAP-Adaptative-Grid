@@ -1,0 +1,109 @@
+#ifndef VWAP_GRID_STATE_MQH
+#define VWAP_GRID_STATE_MQH
+
+enum VG_PIVOT_TYPE
+  {
+   Classic=0,
+   Fibonacci=1,
+   Camarilla=2
+  };
+enum VG_ENTRY_MODE
+  {
+   VWAP=0,
+   BANDS=1
+  };
+enum VG_DIRECTION
+  {
+   VG_SELL=-1,
+   VG_NEUTRAL=0,
+   VG_BUY=1
+  };
+
+bool VGValidNumber(const double value)
+  {
+   return MathIsValidNumber(value) && value!=EMPTY_VALUE;
+  }
+
+bool VGValidQuote(const double bid,const double ask)
+  {
+   return VGValidNumber(bid) && VGValidNumber(ask) &&
+          bid<=ask && (bid!=0.0 || ask!=0.0);
+  }
+
+// Match the original VWAP's broker-calendar anchors, not the chart period.
+datetime VGAnchor(const datetime time,const ENUM_TIMEFRAMES period)
+  {
+   if(time<=0 || period==PERIOD_CURRENT) return 0;
+   if(period==PERIOD_MN1)
+     {
+      MqlDateTime parts;
+      if(!TimeToStruct(time,parts)) return 0;
+      parts.day=1;
+      parts.hour=0;
+      parts.min=0;
+      parts.sec=0;
+      return StructToTime(parts);
+     }
+   if(period==PERIOD_W1)
+     {
+      const long offset=4*86400;
+      return (datetime)((((long)time+offset)/604800)*604800-offset);
+     }
+   const int seconds=PeriodSeconds(period);
+   return seconds>0 ? (datetime)(((long)time/seconds)*seconds) : 0;
+  }
+
+bool VGAligned(const ENUM_TIMEFRAMES inner,const ENUM_TIMEFRAMES outer)
+  {
+   if(inner==PERIOD_CURRENT || outer==PERIOD_CURRENT) return false;
+   const int a=PeriodSeconds(inner),b=PeriodSeconds(outer);
+   if(a<=0 || b<=a) return false;
+   if(outer==PERIOD_MN1)
+      return a<=86400 && 86400%a==0; // Weeks can straddle a month.
+   if(outer==PERIOD_W1)
+      return a<=86400 && 86400%a==0;
+   return b%a==0 && 86400%b==0;
+  }
+
+struct VGConfig
+  {
+   ENUM_TIMEFRAMES macro_tf;
+   ENUM_TIMEFRAMES pivot_tf;
+   ENUM_TIMEFRAMES micro_tf;
+   VG_PIVOT_TYPE   pivot_type;
+   VG_ENTRY_MODE   entry_mode;
+   double          deviation;
+   double          initial_lot;
+   int             max_levels;
+   int             fixed_tp_max;
+   int             recovery_offset;
+   int             trailing_offset;
+   int             invalidation_offset;
+   bool            regime_filter;
+   double          loss_cap;
+   ulong           magic;
+   bool            show_visuals;
+  };
+
+bool VGValidateConfig(const VGConfig &c,string &reason)
+  {
+   reason="";
+   if(!VGAligned(c.micro_tf,c.pivot_tf) || !VGAligned(c.pivot_tf,c.macro_tf))
+      reason="Incompatible timeframe anchors";
+   else if(c.pivot_type!=Classic && c.pivot_type!=Fibonacci && c.pivot_type!=Camarilla)
+      reason="Invalid pivot type";
+   else if(c.entry_mode!=VWAP && c.entry_mode!=BANDS)
+      reason="Invalid entry mode";
+   else if(!VGValidNumber(c.deviation) || c.deviation<=0.0)
+      reason="Standard_Deviation must be positive";
+   else if(!VGValidNumber(c.initial_lot) || c.initial_lot<0.0)
+      reason="Initial_Lot must be nonnegative";
+   else if(c.max_levels<1 || c.fixed_tp_max<0 || c.recovery_offset<1 ||
+           c.trailing_offset<1 || c.invalidation_offset<1)
+      reason="Invalid depth or offsets";
+   else if(!VGValidNumber(c.loss_cap) || c.loss_cap<0.0 || c.magic==0)
+      reason="Invalid loss cap or Magic_Number";
+   return reason=="";
+  }
+
+#endif
