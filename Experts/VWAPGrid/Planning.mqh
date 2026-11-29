@@ -2,6 +2,13 @@
 #define VWAP_GRID_PLANNING_MQH
 #include "BasketMath.mqh"
 
+double VGRiskMultiple(const double realized,const double denominator)
+  {
+   if(!VGValidNumber(realized) || !VGValidNumber(denominator) || denominator<=0.0) return EMPTY_VALUE;
+   const double result=realized/denominator;
+   return VGValidNumber(result) ? result : EMPTY_VALUE;
+  }
+
 enum VG_PLAN_STATUS { VG_PLAN_UNAVAILABLE=0, VG_PLAN_FEASIBLE=1, VG_PLAN_BUDGET=2,
                      VG_PLAN_CONSTRAINT=3, VG_PLAN_INVALID=4 };
 

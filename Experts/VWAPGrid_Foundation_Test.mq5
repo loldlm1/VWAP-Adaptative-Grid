@@ -708,6 +708,10 @@ int OnInit()
    ShadowExitScenarios();
    ExecutionScenarios();
    RiskPolicyScenarios();
+   Check(VGRiskMultiple(-30.0,20.0)==-1.5 && VGRiskMultiple(10.0,20.0)==0.5,
+         "Realized risk multiples are not clipped");
+   Check(VGRiskMultiple(10.0,0.0)==EMPTY_VALUE && VGRiskMultiple(10.0,EMPTY_VALUE)==EMPTY_VALUE,
+         "Missing or zero risk denominators remain unavailable");
    PlanningScenarios();
    Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,

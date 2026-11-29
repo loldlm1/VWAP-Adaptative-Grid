@@ -180,7 +180,7 @@ public:
       ArrayResize(m_post,0);
       ArrayResize(m_shadows,0); m_shadow_attempt=0;
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
-      Event("RUN",0,0,StringFormat("schema=2;version=0.2.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s",
+      Event("RUN",0,0,StringFormat("schema=3;version=0.3.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d",
                   symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
                   EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
                   EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
@@ -193,7 +193,9 @@ public:
                   (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),
                   (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),
                   VGRNum(AccountInfoDouble(ACCOUNT_BALANCE)),(int)AccountInfoInteger(ACCOUNT_LEVERAGE),EnumToString(c.exit_policy),
-                  VGRNum(c.exit_policy==ADAPTIVE ? c.profit_lock_percent : 50.0)));
+                  VGRNum(c.exit_policy==ADAPTIVE ? c.profit_lock_percent : 50.0)),EnumToString(c.planning_policy),
+                  VGRNum(c.planning_policy==RISK_NORMALIZED ? c.grid_risk_percent : EMPTY_VALUE),
+                  (int)(c.planning_policy==RISK_NORMALIZED));
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 
