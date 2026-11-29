@@ -216,11 +216,16 @@ private:
       Font(i,10); Shade(i,VG_TEXT); Text(i,m_minimized ? "+" : "-");
      }
 
-   void Row(const int row,const string label,const string value,const color shade=VG_TEXT)
+   void Row(const int row,const string label,const string value,const color shade)
      {
       const string r=IntegerToString(row);
       Label("row_l"+r,m_x+10,m_y+32+row*19,label,VG_INFO);
       Label("row_v"+r,m_x+144,m_y+32+row*19,value,shade);
+     }
+
+   void Row(const int row,const string label,const string value)
+     {
+      Row(row,label,value,VG_TEXT);
      }
 
    string Money(const double value)
