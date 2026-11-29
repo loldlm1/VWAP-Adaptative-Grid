@@ -193,9 +193,9 @@ public:
                   (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),
                   (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),
                   VGRNum(AccountInfoDouble(ACCOUNT_BALANCE)),(int)AccountInfoInteger(ACCOUNT_LEVERAGE),EnumToString(c.exit_policy),
-                  VGRNum(c.exit_policy==ADAPTIVE ? c.profit_lock_percent : 50.0)),EnumToString(c.planning_policy),
+                  VGRNum(c.exit_policy==ADAPTIVE ? c.profit_lock_percent : 50.0),EnumToString(c.planning_policy),
                   VGRNum(c.planning_policy==RISK_NORMALIZED ? c.grid_risk_percent : EMPTY_VALUE),
-                  (int)(c.planning_policy==RISK_NORMALIZED));
+                  (int)(c.planning_policy==RISK_NORMALIZED)));
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 

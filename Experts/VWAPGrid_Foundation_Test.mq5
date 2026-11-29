@@ -672,6 +672,12 @@ void PlanningScenarios()
    signal.direction=VG_SELL; c.tick.bid=100.0; c.tick.ask=101.0;
    Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,30.0,false,all,selected,depth) &&
          selected.plan.depth==2 && MathAbs(selected.loss-30.0)<1e-8,"SELL mirrors BUY envelope");
+   signal.direction=VG_BUY; c.tick.ask=100.0; c.tick.bid=99.0;
+   VGSelectRiskPlan(market,c,ladder,signal,cfg,0.0,true,all,selected,depth);
+   Check(VGCounterfactualDepth(all,20.0)==1 && VGCounterfactualDepth(all,30.0)==2,
+         "Complete counterfactual coverage classifies both budgets without a pruned maximum");
+   Check(all[0].rbr_count==1 && MathAbs(all[0].rbr-1.0/9.0)<1e-8,
+         "Recovery burden uses executable closing quote and real invalidation");
    c.free_margin=5.0;
    Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
          "Funding can reject a risk-affordable candidate");

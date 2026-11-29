@@ -237,6 +237,17 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
    return out.complete;
   }
 
+int VGCounterfactualDepth(const VGPlanResult &results[],const double budget)
+  {
+   if(!VGValidNumber(budget) || budget<=0.0) return -1;
+   int depth=0;
+   for(int i=0;i<ArraySize(results);i++)
+      if(results[i].status==VG_PLAN_FEASIBLE && results[i].complete &&
+         VGValidNumber(results[i].loss) && results[i].loss<=budget)
+         depth=(int)MathMax(depth,results[i].plan.depth);
+   return depth;
+  }
+
 bool VGSelectRiskPlan(CVGPlanningMarket &market,const VGPlanningContext &c,const VGPivotLadder &ladder,
                       const VGEntrySignal &signal,const VGConfig &config,const double budget,
                       const bool diagnostic,VGPlanResult &results[],VGPlanResult &selected,int &structural_max)
