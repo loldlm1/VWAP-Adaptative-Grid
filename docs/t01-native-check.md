@@ -1,23 +1,31 @@
-# Cumulative native acceptance
+# Cumulative native acceptance — v0.1.0 integration candidate
 
-The owner approved a single cumulative native test EA and batched validation rather than one EA/test file per ticket. This path retains the original T01 QA link; the instructions now cover the T01–T05 development batch.
+The owner approved a single cumulative native test EA and batched verification. Revision 70deba5 was compiled by the owner and its test runner reported 57/57 passed; the main EA initialized. No detailed actual trading trace was supplied. Three compiler warnings were visible: two unchecked OrderSend results and the agreed 0.010 Market version format. Source now checks all OrderSend return values; recompile to confirm. The semantic metadata stays 0.010 for v0.1.0, not a Market release.
 
-## Current batch
+## Sync and compile
 
-- T01: owner screenshot reports 21/21 native assertions passed with zero failures and diagnostic initialization.
-- T02–T05: protected entry and fixed TP, recovery sizing and full-plan preflight, directional regime and Freeze, pressure-adaptive trailing. Source integrated provisionally; native checks have not yet been observed.
-- T06 and T07: full operational reconciliation/recovery and final Pandora rendering/diagnostics remain open. The production EA now sends actual trade requests when enabled; use Strategy Tester only for this incomplete development batch. Do not attach it to a real account.
+Use Git, not archives:
 
-## Owner-operated native verification
+    git switch design/grid-foundations
+    git pull --ff-only origin design/grid-foundations
+    git log -1 --oneline
 
-1. Check out the exact current integration commit from design/grid-foundations. Copy the Experts contents to MQL5/Experts, preserving the VWAPGrid folder.
-2. Compile only VWAP_Adaptive_Grid.mq5 and VWAPGrid_Foundation_Test.mq5 in MetaEditor. The cumulative test EA automatically covers the production headers in the mathematical and deterministic behavior seams. There is no separate test EA per module.
-3. Run VWAPGrid_Foundation_Test.mq5 once in Strategy Tester on a hedging configuration. No trades are submitted by the test EA. Expected summary: `VWAP GRID NATIVE: 57/57 passed; failures=0`. This is an expectation, not a recorded result.
-4. Smoke-test VWAP_Adaptive_Grid.mq5 in hedging Strategy Tester with real ticks, defaults, and adequate synchronized M1 history (at least 20 valid prior same-slot sessions; the regime requests up to 60). Confirm entries have common broker SL, additions use frozen levels and actual volume, net-positive fixed TP or high-pressure trailing, and invalidation/closing priority. Check journal for rejected or unresolved requests, WARMUP/FREEZE/NORMAL and insufficient history. Do not infer failure from no trades without examining reasons. If needed, a second diagnostic run with Market_Regime_Filter=false isolates the entry/basket path; it is not a recommended trading preset or a comparison of edge.
-5. Return the exact tested revision, terminal/MetaEditor build, compiler error/warning summaries for both files, cumulative test summary, and a redacted tester result/journal covering observed behavior. Chart-timeframe and visual/nonvisual parity, native broker edge cases and full recovery remain acceptance requirements, not implied by the deterministic checks.
+Copy the Experts contents into MQL5/Experts with folder structure preserved if the checkout is not already there. Compile only VWAP_Adaptive_Grid.mq5 and VWAPGrid_Foundation_Test.mq5. Run the latter once in Strategy Tester. It never sends trade requests; it calls actual production mathematical, signal, regime, trailing and recovery decision seams. Expected summary (not an observed result):
 
-## Limitations
+    VWAP GRID NATIVE: 72/72 passed; failures=0
 
-Native RED/GREEN for new code cannot be executed in the chat host. The cumulative test EA calls actual production mathematical/decision functions, not a translated simulation; it cannot establish broker execution, data synchronization, protection placement or restart behavior on its own. Existing tests are retained; only affected behavior checks are added. The market adapter rebuilds on detectable metadata/checkpoint changes, not arbitrary silent historical corrections. Server-clock session comparisons discard detectable gaps; external exchange DST equivalence cannot be guaranteed from timestamps alone. The current status comment is temporary diagnostics, not the final Pandora dashboard.
+## Integrated tester QA
 
-No final version acceptance, profitability, live-trading approval or final merge is implied.
+- Run the main EA on XAUUSD in hedging Strategy Tester, real ticks, default inputs and sufficient prior M1 history (at least 20 valid comparable same-slot sessions; up to 60 used).
+- Inspect Pandora colors, Macro/Micro VWAP/bands, current/frozen pivots, FILLED/MISSED/RETIRED labels, Freeze shading, projected monetary BE/TP/trailing/invalidation lines, and panel drag/minimize. VWAP curves show completed samples observed during the run (bounded latest 360 segments); current reference lines appear when data become valid. Freeze shading is bounded observed visualization, not historical reconstruction.
+- Verify actual orders have common broker SL, recovery lotages and skipped levels follow the frozen plan, low-count TP is net positive by the estimated model, deeper baskets trail without additions after arm, and protection runs during Freeze/WARMUP. Inspect CLOSING/RECOVERY REQUIRED and VG BASKET / VG SESSION logs.
+- Compare equivalent real-tick runs with Show_Visuals on/off and different chart periods; compare trade events and outcomes, not rendering timestamps. No graphics should run in nonvisual tests or optimization.
+- If no entries occur, inspect synchronization, WARMUP, crossing and preflight reasons. A separate Market_Regime_Filter=false run can isolate basket mechanics; this is not a research preset recommendation.
+
+## Authorized Demo QA after tester smoke
+
+Use only a dedicated hedging Demo account with a unique magic, low exposure and suitable monetary cap; no Real testing. With an active protected basket, change chart timeframe or restart terminal, confirm original ladder/SL/high-water state survives, and check that a manual partial/full closure triggers remaining owned basket closure without managing foreign positions. Exercise duplicate same-key instance rejection and chart preference persistence. Do not delete basket state or manually clear an ambiguous intent while exposure is outstanding. Schema 4 is the first release candidate format; older development records or interrupted/unreadable writes require explicit recovery, never silent migration or reanchoring.
+
+## Return evidence
+
+Exact commit, terminal/build, compiler errors/warnings for both EAs, cumulative runner summary, redacted tester report/journal and relevant visual screenshots. Keep private broker/account logs out of the public repo. Native test results are not a substitute for observed order/SL/exit/restart and parity behavior. Native RED/GREEN for new code and independent Standards/Spec reviewers are not available in chat; record actual review disposition before final merge. Unknown broker requests remain blocked if no positive history/position evidence resolves them. Historical corrections that do not change metadata/checkpoint may require restart; server-clock session alignment cannot prove exchange DST equivalence. RVOL remains optional and is not implemented as a gate. No optimization or profitability evidence is claimed.

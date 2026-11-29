@@ -221,8 +221,8 @@ private:
          m_record.minimum_net=MathMin(m_record.minimum_net,net);
          m_record.maximum_net=MathMax(m_record.maximum_net,net);
         }
-      // Telemetry is best-effort, bounded disk writes; not an entry gate.
-      // Trading intent, fill and protection state are persisted immediately.
+      // Bound telemetry writes. Any storage failure blocks new exposure;
+      // trading intent, fill and protection state are persisted immediately.
       if(!m_tester && m_io_ok && tick.time>=m_metric_save+5)
         { m_metric_save=tick.time; Save(); }
      }
@@ -899,7 +899,14 @@ private:
          else Status("FLAT: basket closed");
         }
       else if(m_record.phase==VG_ACTIVE && !m_reconciled) Status("RECOVERY REQUIRED: waiting for deal history");
-      else if(m_record.phase==VG_ACTIVE && m_record.pending_level>0) Status("ACTIVE: reconciling entry intent");
+      else if(m_record.pending_level>0 && m_record.pending_time>0 &&
+              tick.time>m_record.pending_time+5 && m_record.phase!=VG_CLOSING &&
+              m_record.phase!=VG_RECOVERY)
+         Status("RECOVERY REQUIRED: awaiting terminal entry evidence");
+      else if(m_record.phase==VG_ACTIVE && m_record.pending_level>0)
+         Status("ACTIVE: reconciling entry intent");
+      else if(m_record.phase==VG_ACTIVE && !m_config_matches)
+         Status("ACTIVE: input anchors changed; additions suspended");
      }
 
 public:

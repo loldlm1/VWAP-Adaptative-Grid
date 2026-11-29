@@ -1,6 +1,6 @@
 # Pressure-Adaptive VWAP Pivot Grid
 
-Status: functional design approved (grill-with-docs Q1–Q32). Awaiting explicit to-spec selection and implementation specification. No demonstrated trading edge or native execution evidence.
+Status: functional design approved (grill-with-docs Q1–Q32) and published as Story #1. v0.1.0 integration candidate is under native QA in draft PR #9. No demonstrated trading edge or release approval.
 
 ## 1. Objective
 
@@ -77,7 +77,7 @@ Process each trading tick in this order: (1) reconcile actual positions, orders 
 | Invalidation_Offset_Levels | 1 | Reserved adverse steps |
 | Market_Regime_Filter | true | Unified BW + adverse KER filter |
 | Max_Grid_Loss_Money | 0 | Optional account-currency loss cap |
-| Magic_Number | TBD | Unique ownership |
+| Magic_Number | 26112801 | Unique ownership |
 | Show_Visuals | true | Display only; no influence on trades |
 
 Require Micro_Timeframe < Pivot_Timeframe < Macro_Timeframe, with Micro_Timeframe exactly dividing fixed Pivot_Timeframe periods and explicit calendar alignment checks for variable periods. Both VWAPs use M1 source data; chart timeframe is not an input to decisions. Validate input relationships, offsets, available references and broker constraints. Keep 60 sessions, minimum 20 valid observations, 10 changes, P80, 0.60 and 2 resume bars fixed internally initially. Do not add speculative filters or optimization dimensions.

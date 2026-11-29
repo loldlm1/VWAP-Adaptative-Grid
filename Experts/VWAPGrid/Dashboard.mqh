@@ -42,6 +42,15 @@ private:
    ENUM_CHART_PROPERTY_INTEGER m_style_props[14];
    long m_style_old[14],m_style_new[14];
    int m_style_count;
+   bool m_have_view;
+   datetime m_view_time;
+   VGVWAPSnapshot m_view_macro,m_view_micro;
+   VGPivotLadder m_view_ladder;
+   VGBasketView m_view_basket;
+   VG_DIRECTION m_view_direction;
+   VGRegimeDecision m_view_regime;
+   string m_view_regime_name,m_view_signal;
+   double m_view_deviation;
 
    string Name(const string key) { return m_prefix+key; }
 
@@ -378,7 +387,7 @@ public:
       m_digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
       m_last_refresh=0; m_last_minute=0; m_segment=0; m_freeze_id=0;
       m_freeze_start=0; m_previous_macro=false; m_previous_micro=false; m_freezing=false;
-      m_style_count=0; m_dirty=true;
+      m_style_count=0; m_dirty=true; m_have_view=false;
       ArrayResize(m_cache,0);
       ObjectsDeleteAll(0,m_prefix);
       Style(CHART_COLOR_BACKGROUND,VG_BACKGROUND);
@@ -414,8 +423,16 @@ public:
                const string regime_name,const double deviation,const string signal_status)
      {
       if(!m_enabled) return;
+      m_have_view=true; m_view_time=now; m_view_macro=macro; m_view_micro=micro;
+      m_view_ladder=ladder; m_view_basket=basket; m_view_direction=direction;
+      m_view_regime=regime; m_view_regime_name=regime_name;
+      m_view_deviation=deviation; m_view_signal=signal_status;
       const datetime minute=VGAnchor(now,PERIOD_M1);
       VWAPLines(minute,macro,micro,deviation);
+      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,"Macro VWAP",minute,VG_INFO,1,STYLE_DOT);
+      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,"Micro VWAP",minute,VG_ACCENT,1,STYLE_DOT);
+      Horizontal("upper_now",micro.valid ? micro.value+deviation*micro.sigma : EMPTY_VALUE,"Upper",minute,VG_MUTED,1,STYLE_DOT);
+      Horizontal("lower_now",micro.valid ? micro.value-deviation*micro.sigma : EMPTY_VALUE,"Lower",minute,VG_MUTED,1,STYLE_DOT);
       Freeze(now,regime_name=="FREEZE");
       // Current and frozen structure are independently owned; do not draw a
       // second identical ladder when a basket still uses the current period.
@@ -505,6 +522,12 @@ public:
         }
       else if(id==CHARTEVENT_CHART_CHANGE)
         { Clamp(); m_last_refresh=0; }
+      else return;
+      // Repaint from the last view even without incoming ticks. Do not call
+      // market-data or basket decision functions from chart events.
+      if(m_have_view)
+         Render(m_view_time,m_view_macro,m_view_micro,m_view_ladder,m_view_basket,
+                m_view_direction,m_view_regime,m_view_regime_name,m_view_deviation,m_view_signal);
      }
 
    void Shutdown()

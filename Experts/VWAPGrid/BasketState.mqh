@@ -90,7 +90,7 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
       if(stored.phase==VG_FLAT)
          return stored.member_count==0 && stored.pending_level==0 &&
                 stored.close_ticket==0 && stored.filled_mask==0;
-      if(stored.pending_level>0 && stored.pending_time<=0) return false;
+      if(stored.pending_level>0 && (stored.pending_time<=0 || stored.pending_level<stored.deepest)) return false;
       if(stored.close_ticket!=0 &&
          (stored.close_identifier==0 || stored.close_time<=0 ||
           !VGValidNumber(stored.close_volume) || stored.close_volume<=0.0)) return false;

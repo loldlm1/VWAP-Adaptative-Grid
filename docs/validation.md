@@ -1,6 +1,6 @@
 # Validation and research plan
 
-Status: T01 owner evidence shows 21/21 native scenarios passed and diagnostic EA initialization. T02–T05 implementation is provisionally integrated for cumulative native QA; its 57 assertions are prepared, not observed passes. Detailed adapter, lifecycle, broker execution, recovery, renderer parity, final review and research evidence remain pending. No profitability or release claim.
+Status: owner evidence shows 21/21 T01 and 57/57 cumulative T01–T05 native assertions passed, plus EA initialization. The latter compile showed a Market version warning and two unchecked OrderSend warnings; all OrderSend results are now checked in source. T06–T07 code and 72 cumulative assertions are ready for native QA, not observed passes. Detailed adapter, actual broker execution, Demo recovery, renderer parity, final independent review and research evidence remain pending. No profitability or release claim.
 
 ## Public behavior seams
 
