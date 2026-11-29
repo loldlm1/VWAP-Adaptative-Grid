@@ -2,7 +2,7 @@
 
 A deterministic MetaTrader 5 Expert Advisor research project: trade intraday pullbacks in the macro VWAP direction, build exposure at frozen pivot levels, and capture recoveries through pressure-adaptive basket exits.
 
-**Status:** v0.1.0 integration candidate in [draft PR #9](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/9). All seven implementation slices have source changes; owner evidence shows 57/57 native assertions passed through T05 and successful EA initialization. T06–T07 add recovery, telemetry and Pandora rendering; 72 cumulative assertions are prepared for the next native check. Full native lifecycle, chart/renderer parity, Demo recovery and final review remain pending. Not a live-trading release.
+**Status:** v0.1.0 — owner-accepted experimental baseline ([Story #1](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/1), [PR #9](https://github.com/loldlm1/VWAP-Adaptative-Grid/pull/9)). All eight implementation slices, including T08 research telemetry, are delivered. Both EAs compiled with zero errors; the cumulative native runner reported 77/77 passed at source revision `045bb0f`. Two XAUUSD real-tick research exports were analyzed. See [validation status](docs/validation.md) for explicitly deferred checks. Not a live-trading release or evidence of a validated edge.
 
 ## Start here
 

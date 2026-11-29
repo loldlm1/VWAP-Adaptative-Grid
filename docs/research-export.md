@@ -1,6 +1,6 @@
 # Research export — T08 / #10
 
-Approved optional diagnostics for v0.1.0; not a strategy change. Use a non-optimization hedging Strategy Tester run on XAUUSD, Every tick based on real ticks, with the current preset and two complete trading sessions. Ensure sufficient prior M1 history for the filter. Set Research_Debug=true; Show_Visuals may be false. Keep all other settings unchanged. Compile the same two EAs; cumulative native runner expected 77/77 (not yet observed).
+Approved optional diagnostics for v0.1.0; not a strategy change. Use a non-optimization hedging Strategy Tester run on XAUUSD, Every tick based on real ticks, with the current preset and two complete trading sessions. Ensure sufficient prior M1 history for the filter. Set Research_Debug=true; Show_Visuals may be false. Keep all other settings unchanged. Compile the same two EAs; cumulative native runner expected 77/77 (owner observed at 045bb0f).
 
 ## File location
 
@@ -18,6 +18,6 @@ POST_EXIT tracks executable closing quote (BUY Bid, SELL Ask) from confirmed-fla
 
 The writer uses a bounded approximately 32KiB text buffer; a write failure disables only the recorder. It emits M1 samples, crossings and events, not every tick. At most 256 concurrent post-exit windows; censored on capacity. No export during optimization, even if input is true. Debug performs extra read-only history/price calculations; actual parity and timing overhead require native QA. Missing history, unavailable monetary conversion, broker execution delays and observation gaps must be considered in analysis.
 
-## Native acceptance
+## Native acceptance and remaining parity check
 
-Run the cumulative EA (77 checks expected). Compile main EA and run matching real-tick tests with Research_Debug=false and true, identical inputs/date/history/deposit/spread settings; compare full trade sequences and net outcomes, check CSV row integrity and RUN_END, no file with disabled logging, and collect a closed basket plus post-exit observation. If no baskets close, choose another exploratory interval without changing the strategy. Attach the enabled CSV and tester report privately. Two sessions are for diagnosis only; verify hypotheses on independent windows before changing or optimizing strategy.
+The owner observed 77/77 on the baseline revision and supplied two analyzable CSV exports. The following parity check remains deferred, not passed. Compile main EA and run matching real-tick tests with Research_Debug=false and true, identical inputs/date/history/deposit/spread settings; compare full trade sequences and net outcomes, check CSV row integrity and RUN_END, no file with disabled logging, and collect a closed basket plus post-exit observation. If no baskets close, choose another exploratory interval without changing the strategy. Attach the enabled CSV and tester report privately. Two sessions are for diagnosis only; verify hypotheses on independent windows before changing or optimizing strategy.

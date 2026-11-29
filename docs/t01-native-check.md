@@ -1,18 +1,18 @@
-# Cumulative native acceptance — v0.1.0 integration candidate
+# Cumulative native acceptance — v0.1.0 experimental baseline
 
-The owner approved a single cumulative native test EA and batched verification. Revision 70deba5 was compiled by the owner and its test runner reported 57/57 passed; the main EA initialized. No detailed actual trading trace was supplied. Three compiler warnings were visible: two unchecked OrderSend results and the agreed 0.010 Market version format. Source now checks all OrderSend return values; recompile to confirm. The semantic metadata stays 0.010 for v0.1.0, not a Market release.
+The owner approved a single cumulative native test EA and batched verification. Source revision 045bb0f compiled in MetaEditor with zero errors for both EAs and the runner reported 77/77 passed. The remaining warnings are the agreed 0.010 Market metadata format and Research.mqh operator precedence; neither was changed after the tested source revision. Two real-tick research exports were analyzed. See validation.md for the owner's experimental closeout and deferred gates.
 
 ## Sync and compile
 
 Use Git, not archives:
 
-    git switch design/grid-foundations
-    git pull --ff-only origin design/grid-foundations
+    git switch main
+    git pull --ff-only origin main
     git log -1 --oneline
 
-Copy the Experts contents into MQL5/Experts with folder structure preserved if the checkout is not already there. Compile only VWAP_Adaptive_Grid.mq5 and VWAPGrid_Foundation_Test.mq5. Run the latter once in Strategy Tester. It never sends trade requests; it calls actual production mathematical, signal, regime, trailing and recovery decision seams. Expected summary (not an observed result):
+Copy the Experts contents into MQL5/Experts with folder structure preserved if the checkout is not already there. Compile only VWAP_Adaptive_Grid.mq5 and VWAPGrid_Foundation_Test.mq5. Run the latter once in Strategy Tester. It never sends trade requests; it calls actual production mathematical, signal, regime, trailing and recovery decision seams. Observed baseline summary (expected on an identical rerun):
 
-    VWAP GRID NATIVE: 72/72 passed; failures=0
+    VWAP GRID NATIVE: 77/77 passed; failures=0
 
 ## Integrated tester QA
 
