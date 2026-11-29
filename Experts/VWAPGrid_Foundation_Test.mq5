@@ -254,6 +254,37 @@ void RegimeScenarios()
    Check(buy.known && !buy.frozen,"Two valid normal bars thaw directional gate");
   }
 
+void PressureTrailingScenarios()
+  {
+   VGPlan plan;
+   ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=6; plan.depth=6; plan.invalidation_index=0;
+   plan.ladder.count=9;
+   for(int i=0;i<9;i++) plan.ladder.prices[i]=60.0+5.0*i;
+   double price;
+   long reached=VGTrailReached(plan,3,85.0);
+   Check(reached==5 && VGTrailReference(plan,reached-1,price) && price==80.0,
+         "BUY trailing follows reached real reference with one-level offset");
+   reached=VGTrailReached(plan,3,110.0);
+   Check(reached==10 && VGTrailReference(plan,reached-1,price) && price==105.0,
+         "BUY trailing extends beyond last pivot at last spacing");
+   Check(VGTrailReached(plan,3,80.0)==-1,"Entry reference alone is not a favorable reach");
+   Check(!VGTrailImproves(VG_BUY,true,100.0,95.0) &&
+         VGTrailImproves(VG_BUY,true,100.0,105.0),"BUY group stop never loosens");
+   plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=8;
+   reached=VGTrailReached(plan,3,50.0);
+   Check(reached==10 && VGTrailReference(plan,reached-1,price) && price==55.0,
+         "SELL mirrored extension follows last real spacing");
+   Check(!VGTrailImproves(VG_SELL,true,60.0,65.0) &&
+         VGTrailImproves(VG_SELL,true,60.0,55.0),"SELL group stop never loosens");
+   Check(!VGTrailCanArm(false,10.0,true) && !VGTrailCanArm(true,-0.01,true) &&
+         !VGTrailCanArm(true,10.0,false) && VGTrailCanArm(true,0.0,true),
+         "Trailing arm requires estimable costs, nonnegative net and broker-valid stop");
+   Check(VGTrailReference(plan,0,price) && price==100.0 &&
+         VGLevelIndex(plan,6)==7 && VGInvalidation(plan)==100.0,
+         "Synthetic trailing references do not change adverse plan");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -262,6 +293,7 @@ int OnInit()
    BasketPlanScenarios();
    AdaptiveMathScenarios();
    RegimeScenarios();
+   PressureTrailingScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;

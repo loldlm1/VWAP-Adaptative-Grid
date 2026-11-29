@@ -130,4 +130,67 @@ bool VGWithinLossCap(const double net,const double cap)
           (cap==0.0 || net>=-cap);
   }
 
+// Orient the frozen real ladder from adverse to favorable for either side.
+// Synthetic prices exist only beyond the last favorable reference.
+bool VGTrailReference(const VGPlan &plan,const long index,double &price)
+  {
+   price=EMPTY_VALUE;
+   const int n=plan.ladder.count;
+   if(index<0 || n<2 || n>VG_MAX_PIVOTS ||
+      (plan.direction!=VG_BUY && plan.direction!=VG_SELL)) return false;
+   const int dir=(int)plan.direction;
+   if(index<n)
+     {
+      price=plan.ladder.prices[dir>0 ? (int)index : n-1-(int)index];
+      return VGValidNumber(price);
+     }
+   const double last=plan.ladder.prices[dir>0 ? n-1 : 0];
+   const double prior=plan.ladder.prices[dir>0 ? n-2 : 1];
+   const double spacing=MathAbs(last-prior);
+   if(!VGValidNumber(spacing) || spacing<=0.0) return false;
+   price=last+(double)dir*(double)(index-(n-1))*spacing;
+   return VGValidNumber(price);
+  }
+
+long VGTrailReached(const VGPlan &plan,const int deepest,const double close_quote)
+  {
+   const int n=plan.ladder.count;
+   const int entry=VGLevelIndex(plan,deepest);
+   if(entry<0 || entry>=n || n<2 || n>VG_MAX_PIVOTS ||
+      !VGValidNumber(close_quote)) return -1;
+   const int dir=(int)plan.direction;
+   const int origin=(dir>0 ? entry : n-1-entry);
+   long reached=-1;
+   for(int j=origin+1;j<n;j++)
+     {
+      double p;
+      if(!VGTrailReference(plan,j,p)) return -1;
+      if(dir>0 ? close_quote>=p : close_quote<=p) reached=j;
+      else break;
+     }
+   if(reached!=n-1) return reached;
+   double last,prior;
+   if(!VGTrailReference(plan,n-1,last) || !VGTrailReference(plan,n-2,prior)) return -1;
+   const double spacing=MathAbs(last-prior);
+   if(spacing<=0.0) return -1;
+   const double steps=MathFloor(MathMax(0.0,(double)dir*(close_quote-last)/spacing)+1e-9);
+   // The double representation must retain integral reference steps.
+   if(!VGValidNumber(steps) || steps>9007199254740000.0) return -1;
+   return (long)(n-1)+(long)steps;
+  }
+
+bool VGTrailImproves(const VG_DIRECTION direction,const bool armed,const double current,
+                     const double candidate)
+  {
+   if(!VGValidNumber(candidate) || candidate==0.0) return false;
+   if(direction!=VG_BUY && direction!=VG_SELL) return false;
+   if(!armed) return true;
+   return VGValidNumber(current) && (direction==VG_BUY ? candidate>current : candidate<current);
+  }
+
+bool VGTrailCanArm(const bool costs_known,const double projected_net,const bool broker_valid)
+  {
+   return costs_known && VGValidNumber(projected_net) && projected_net>=0.0 && broker_valid;
+  }
+
 #endif

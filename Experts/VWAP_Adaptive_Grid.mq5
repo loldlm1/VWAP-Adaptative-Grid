@@ -66,7 +66,7 @@ int OnInit()
    g_diagnostic_ui=Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                   (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE));
    if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
-   Print("VWAP Grid development: adaptive basket with directional regime; pressure trailing pending. Tester/Demo QA only.");
+   Print("VWAP Grid development: adaptive basket with directional regime and pressure trailing; recovery/dashboard QA pending. Tester/Demo QA only.");
    return INIT_SUCCEEDED;
   }
 
@@ -115,7 +115,7 @@ void OnTick()
               "  Lower: ",DoubleToString(micro.value-Standard_Deviation*micro.sigma,_Digits),"\n",
               "Pivots: ",IntegerToString(ladder.count)," | ",signal.reason,
               "\nBasket: ",g_basket.State()," | BUY ",g_regime.State(VG_BUY),
-              " | SELL ",g_regime.State(VG_SELL)," | Trailing pending");
+              " | SELL ",g_regime.State(VG_SELL));
   }
 
 void OnDeinit(const int reason)

@@ -21,6 +21,11 @@ struct VGBasketRecord
    ulong close_ticket;
    ulong close_order;
    double close_volume;
+   bool trailing_armed;
+   long trail_reached;
+   double trail_stop;
+   ulong sl_pending_ticket;
+   double sl_pending_stop;
   };
 
 class CVGBasketEngine
@@ -34,7 +39,7 @@ private:
    VGBasketRecord m_record;
    VGExposure m_live[VG_MAX_MEMBERS];
    int m_live_count;
-   datetime m_retry;
+   datetime m_retry,m_sl_retry;
    long m_sequence;
    bool m_add_baseline;
    double m_previous_add;
@@ -59,7 +64,8 @@ private:
    void ResetRecord()
      {
       ZeroMemory(m_record);
-      m_record.schema=2;
+      m_record.schema=3;
+      m_record.trail_reached=-1;
       m_record.phase=VG_FLAT;
       m_live_count=0;
       m_deal_net=0.0;
@@ -91,7 +97,7 @@ private:
       const bool size_ok=(FileSize(handle)==sizeof(stored));
       const uint bytes=(size_ok ? FileReadStruct(handle,stored) : 0);
       FileClose(handle);
-      if(bytes!=sizeof(stored) || stored.schema!=2 || stored.phase<VG_FLAT ||
+      if(bytes!=sizeof(stored) || stored.schema!=3 || stored.phase<VG_FLAT ||
          stored.phase>VG_RECOVERY || stored.member_count<0 || stored.member_count>VG_MAX_MEMBERS)
          return false;
       if(stored.phase!=VG_FLAT &&
@@ -102,6 +108,8 @@ private:
           stored.executed<0 || stored.deepest<0 || stored.deepest>stored.plan.depth ||
           stored.reached<0 || stored.reached>stored.plan.depth ||
           stored.pending_level<0 || stored.pending_level>stored.plan.depth ||
+          stored.trail_reached< -1 || (stored.trailing_armed &&
+          (!VGValidNumber(stored.trail_stop) || stored.trail_stop==0.0)) ||
           (stored.plan.direction!=VG_BUY && stored.plan.direction!=VG_SELL)))
          return false;
       m_record=stored;
@@ -150,6 +158,7 @@ private:
          m_record.phase=VG_CLOSING;
          Save();
         }
+      m_add_baseline=false;
       Status("CLOSING: "+reason);
      }
 
@@ -446,6 +455,104 @@ private:
       m_dirty=true;
      }
 
+   void UpdateBrokerTrailing(const MqlTick &tick)
+     {
+      if(!m_record.trailing_armed || !VGTradeAllowed() ||
+         tick.time<=m_sl_retry || m_live_count<=0) return;
+      const VG_DIRECTION direction=m_record.plan.direction;
+      const double target=m_record.trail_stop;
+      const double tolerance=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE)*0.1;
+      if(m_record.sl_pending_ticket!=0)
+        {
+         bool found=false,confirmed=false;
+         for(int i=0;i<m_live_count;i++)
+           if(m_live[i].ticket==m_record.sl_pending_ticket)
+             {
+              found=true;
+              const double stop=m_live[i].stop;
+              confirmed=(stop!=0.0 && (direction==VG_BUY ?
+                         stop+tolerance>=m_record.sl_pending_stop :
+                         stop-tolerance<=m_record.sl_pending_stop));
+             }
+         if(found && !confirmed) return; // Unknown modification: reconcile, do not resend.
+         m_record.sl_pending_ticket=0;
+         m_record.sl_pending_stop=0.0;
+         Save();
+        }
+      if(!VGStopValid(m_symbol,direction,tick,target)) return;
+      for(int i=0;i<m_live_count;i++)
+        {
+         const VGExposure leg=m_live[i];
+         if(leg.stop!=0.0 && (direction==VG_BUY ? leg.stop+tolerance>=target :
+                                                  leg.stop-tolerance<=target)) continue;
+         if(!PositionSelectByTicket(leg.ticket) || !OwnPosition() ||
+            (ulong)PositionGetInteger(POSITION_IDENTIFIER)!=leg.identifier) continue;
+         // Re-read the actual SL; never weaken a newer server-side level.
+         const double old_stop=PositionGetDouble(POSITION_SL);
+         if(old_stop!=0.0 && (direction==VG_BUY ? old_stop+tolerance>=target :
+                                                 old_stop-tolerance<=target)) continue;
+         MqlTradeRequest req;
+         MqlTradeResult res;
+         ZeroMemory(req); ZeroMemory(res);
+         req.action=TRADE_ACTION_SLTP;
+         req.symbol=m_symbol; req.magic=m_config.magic; req.position=leg.ticket;
+         req.sl=target; req.tp=PositionGetDouble(POSITION_TP);
+         m_sl_retry=tick.time;
+         if(!VGCheckRequest(req)) return;
+         m_record.sl_pending_ticket=leg.ticket;
+         m_record.sl_pending_stop=target;
+         if(!Save())
+           {
+            // The persisted group stop already exists if the storage was
+            // healthy when armed. Virtual protection and original SL remain.
+            m_record.sl_pending_ticket=0;
+            m_record.sl_pending_stop=0.0;
+            return;
+           }
+         OrderSend(req,res);
+         if(VGDefiniteReject(res.retcode) || res.retcode==TRADE_RETCODE_NO_CHANGES)
+           {
+            m_record.sl_pending_ticket=0;
+            m_record.sl_pending_stop=0.0;
+           }
+         Save();
+         return; // bounded, one ticket modification per broker second
+        }
+     }
+
+   void ManageTrailing(const MqlTick &tick,const double quote)
+     {
+      if(m_record.executed<=m_config.fixed_tp_max || m_record.deepest<1) return;
+      const long reached=VGTrailReached(m_record.plan,m_record.deepest,quote);
+      bool changed=false;
+      if(reached>m_record.trail_reached)
+        { m_record.trail_reached=reached; changed=true; }
+      double candidate;
+      const long candidate_index=m_record.trail_reached-(long)m_config.trailing_offset;
+      if(candidate_index>=0 && VGTrailReference(m_record.plan,candidate_index,candidate))
+        {
+         const double tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+         if(tick_size>0.0) candidate=MathRound(candidate/tick_size)*tick_size;
+         double net;
+         if(VGTrailImproves(m_record.plan.direction,m_record.trailing_armed,m_record.trail_stop,candidate) &&
+            Project(candidate,0.0,0.0,net) &&
+            VGTrailCanArm(m_cost_known,net,VGStopValid(m_symbol,m_record.plan.direction,tick,candidate)))
+           {
+            m_record.trailing_armed=true;
+            m_record.trail_stop=candidate;
+            m_add_baseline=false;
+            changed=true;
+            Status("TRAILING: group protection armed");
+            if(!MQLInfoInteger(MQL_OPTIMIZATION))
+               PrintFormat("VWAP Grid: trailing stop=%.*f projected net=%.2f",
+                           (int)SymbolInfoInteger(m_symbol,SYMBOL_DIGITS),candidate,net);
+           }
+        }
+      if(changed && !Save())
+         Status("TRAILING: persistence unavailable; additions blocked");
+      if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
+     }
+
    void Reconcile(const MqlTick &tick)
      {
       m_live_count=0;
@@ -502,8 +609,10 @@ private:
             m_record.executed++;
             m_record.deepest=m_record.pending_level;
             m_record.reached=(int)MathMax(m_record.reached,m_record.deepest);
+            if(!m_record.trailing_armed) m_record.trail_reached=-1;
            }
          if(m_record.phase==VG_OPENING) m_record.phase=VG_ACTIVE;
+         if(m_record.phase==VG_ACTIVE && !m_record.trailing_armed) Status("ACTIVE: owned fill reconciled");
          m_dirty=true;
         }
       if(m_record.pending_level>0 && !OwnOrders())
@@ -558,7 +667,7 @@ public:
       m_symbol=symbol; m_config=config;
       m_tester=(bool)MQLInfoInteger(MQL_TESTER);
       m_io_ok=true; m_dirty=true; m_cost_known=false; m_cost=0.0;
-      m_retry=0; m_sequence=0; m_status="";
+      m_retry=0; m_sl_retry=0; m_sequence=0; m_status="";
       m_add_baseline=false; m_previous_add=0.0;
       ResetRecord();
       m_min=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
@@ -623,6 +732,9 @@ public:
       double net;
       if(m_live_count>0 && m_config.loss_cap>0.0 && Project(quote,0.0,0.0,net) && net<=-m_config.loss_cap)
         { Closing("monetary loss cap"); SendClose(tick); return false; }
+      if(m_live_count>0 && m_record.trailing_armed &&
+         (m_record.plan.direction==VG_BUY ? quote<=m_record.trail_stop : quote>=m_record.trail_stop))
+        { Closing("trailing stop"); SendClose(tick); return false; }
       if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || OwnOrders())
         { m_add_baseline=false; return false; }
       double target;
@@ -630,6 +742,7 @@ public:
          (m_record.plan.direction==VG_BUY ? quote>=target : quote<=target) &&
          Project(quote,0.0,0.0,net) && net>0.0)
         { Closing("fixed TP"); SendClose(tick); return false; }
+      ManageTrailing(tick,quote);
       return false;
      }
 
@@ -660,7 +773,7 @@ public:
    // The later regime filter supplies the directional gate through allowed.
    void ConsiderAddition(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool allowed)
      {
-      if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || !m_io_ok ||
+      if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || !m_io_ok || m_record.trailing_armed ||
          m_record.deepest<1 || m_record.deepest>=m_record.plan.depth ||
          !allowed || !macro.valid || !VGTradeAllowed() || OwnOrders())
         { PauseAdds(); return; }
