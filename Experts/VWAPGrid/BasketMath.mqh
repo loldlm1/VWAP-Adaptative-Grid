@@ -61,4 +61,46 @@ bool VGPositionDealNet(const ulong identifier,double &net)
    return VGValidNumber(net);
   }
 
+// A bit per executed structural level, not per deal or position.
+int VGCountLevels(const int mask)
+  {
+   int count=0;
+   for(int i=0;i<VG_MAX_PIVOTS;i++) if((mask&(1<<i))!=0) count++;
+   return count;
+  }
+
+bool VGRegisterLevel(const int level,int &mask,int &deepest)
+  {
+   if(level<1 || level>VG_MAX_PIVOTS) return false;
+   const int bit=1<<(level-1);
+   if((mask&bit)!=0) return false;
+   mask|=bit;
+   deepest=(int)MathMax(deepest,level);
+   return true;
+  }
+
+// A closure must be backed by deal history, not just an absent live ticket.
+bool VGPositionLedger(const ulong identifier,double &net,double &remaining,bool &has_exit)
+  {
+   net=0.0; remaining=0.0; has_exit=false;
+   if(identifier==0 || !HistorySelectByPosition(identifier) || HistoryDealsTotal()==0) return false;
+   bool entry_seen=false;
+   for(int i=0;i<HistoryDealsTotal();i++)
+     {
+      const ulong deal=HistoryDealGetTicket(i);
+      if(deal==0) return false;
+      net+=HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_SWAP)+
+           HistoryDealGetDouble(deal,DEAL_COMMISSION)+HistoryDealGetDouble(deal,DEAL_FEE);
+      const long kind=HistoryDealGetInteger(deal,DEAL_TYPE);
+      if(kind!=DEAL_TYPE_BUY && kind!=DEAL_TYPE_SELL) continue;
+      const double v=HistoryDealGetDouble(deal,DEAL_VOLUME);
+      const long entry=HistoryDealGetInteger(deal,DEAL_ENTRY);
+      if(entry==DEAL_ENTRY_IN) { remaining+=v; entry_seen=true; }
+      else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)
+        { remaining-=v; has_exit=true; }
+      else return false; // Reversal is not a supported hedging basket event.
+     }
+   return entry_seen && VGValidNumber(net) && VGValidNumber(remaining) && remaining>=-1e-8;
+  }
+
 #endif

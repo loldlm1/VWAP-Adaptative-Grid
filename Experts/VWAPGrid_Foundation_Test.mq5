@@ -2,6 +2,7 @@
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
+#include "VWAPGrid\BasketMath.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -285,6 +286,19 @@ void PressureTrailingScenarios()
          "Synthetic trailing references do not change adverse plan");
   }
 
+void RecoveryScenarios()
+  {
+   int mask=0,deepest=0;
+   Check(VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1 && deepest==1,
+         "First real fill consumes one structural level");
+   Check(!VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1,
+         "Multiple deals or repeated reconciliation cannot consume a level twice");
+   Check(VGRegisterLevel(5,mask,deepest) && VGCountLevels(mask)==2 && deepest==5 && mask==17,
+         "Missed levels do not inflate executed count");
+   Check(!VGRegisterLevel(0,mask,deepest) && !VGRegisterLevel(10,mask,deepest) &&
+         VGCountLevels(mask)==2,"Invalid structural identities cannot change exposure count");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -294,6 +308,7 @@ int OnInit()
    AdaptiveMathScenarios();
    RegimeScenarios();
    PressureTrailingScenarios();
+   RecoveryScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;
