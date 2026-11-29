@@ -2,6 +2,8 @@
 
 ## 0.2.0 — integration candidate (unreleased)
 
+- T08 / #20: bounded ADAPTIVE-only confirmed-progress closure and broker SL synchronization; largest remaining volume first, fresh executable quotes, conservative ambiguity/rejection handling and additional execution diagnostics. Repeat native QA pending.
+
 - T01–T03: selectable STRUCTURAL/ADAPTIVE policy, per-basket frozen lock fraction, schema-5 migration and shared monetary/structural protection decision, pending native verification.
 - T04–T06: schema-2 actual protection diagnostics and conditional four-policy Shadow cohorts, plus cached Pandora protection display.
 - T07: integrated static review and QA/research protocol preparation; native full-candidate compilation, cumulative runner, matched baseline and debug/visual parity, actual binary migration, Demo/broker recovery and performance evidence remain pending. No release or selected profitable policy.

@@ -52,3 +52,7 @@ Run matched STRUCTURAL against v0.1.0 at c4837da using exact data/settings/build
 ### Research protocol
 
 The eight full matched comparisons are four policies per profile: STRUCTURAL (canonical inactive 50), ADAPTIVE 25, ADAPTIVE 50, ADAPTIVE 75. Keep every other input and tester condition identical within each profile; avoid optimizing debug/visuals. Conditional Shadow outcomes help screen exit hypotheses but are not a replacement for full comparisons. See validation.md for a proposed chronological protocol requiring owner approval before candidate selection. No profitability claim or merge from this checkpoint alone.
+
+## T08 execution amendment checkpoint
+
+Owner reported successful compilation and passing runner at db4775e, and supplied two complete exploratory exports. Repeat both compilations and the single runner (122 expected checks) at the current source revision. Repeat the same ADAPTIVE 50 XAUUSD profiles and exact prior tester date/settings. Compare closed outcomes, reconciled member deals, activation-to-loss cases, fresh request times and trigger-to-last-deal intervals; use actual deal timestamps, not CSV outer timestamps for execution latency. Verify bursts terminate on rejection, ambiguous/partial outcome, no progress, lost ownership or missing history; test broker rate limits, restart with outstanding intent and exact STRUCTURAL and debug/visual parity. No new inputs or schema change. A native tester cannot establish all live broker timing behavior.

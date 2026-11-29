@@ -4,6 +4,7 @@
 #include "VWAPGrid\BasketPlan.mqh"
 #include "VWAPGrid\Research.mqh"
 #include "VWAPGrid\ExitPolicy.mqh"
+#include "VWAPGrid\Execution.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -579,6 +580,44 @@ void ShadowExitScenarios()
          !adaptive.observed,"Unavailable shadow projection cannot invent an exit");
   }
 
+void ExecutionScenarios()
+  {
+   VGExposure legs[3];
+   for(int i=0;i<3;i++) { ZeroMemory(legs[i]); legs[i].ticket=(ulong)(10+i); }
+   legs[0].identifier=30; legs[0].volume=0.01; legs[0].stop=95.0;
+   legs[1].identifier=20; legs[1].volume=0.03; legs[1].stop=95.0;
+   legs[2].identifier=10; legs[2].volume=0.03; legs[2].stop=105.0;
+   Check(VGExecutionMember(legs,3,false,VG_BUY,0.0,0.0)==2,
+         "Close largest exposure first, stable identity breaks ties");
+   Check(VGExecutionMember(legs,3,true,VG_BUY,105.0,0.001)==1,
+         "Synchronize largest unprotected BUY exposure first");
+   legs[2].stop=95.0; legs[1].stop=106.0; legs[0].stop=94.0;
+   Check(VGExecutionMember(legs,3,true,VG_SELL,95.0,0.001)==1,
+         "SELL synchronization skips equally or better protected members");
+   legs[1].stop=95.0;
+   Check(VGExecutionMember(legs,3,true,VG_SELL,95.0,0.001)==-1,
+         "Already protected members require no additional modification");
+   Check(VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,true,false,0.07,0.04),
+         "Resolved close and decreased exposure permit immediate next member");
+   Check(!VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,true,false,0.07,0.07) &&
+         !VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,false,false,0.07,0.04),
+         "DONE without reconciled progress does not permit another close");
+   Check(!VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,true,true,0.07,0.04) &&
+         !VGExecutionCloseProgress(true,TRADE_RETCODE_DONE_PARTIAL,true,false,0.07,0.05),
+         "Pending or partial close stops the current burst");
+   Check(!VGExecutionCloseProgress(false,TRADE_RETCODE_TIMEOUT,true,false,0.07,0.04) &&
+         !VGExecutionCloseProgress(true,TRADE_RETCODE_TOO_MANY_REQUESTS,true,false,0.07,0.04),
+         "Unknown or rejected close stops the current burst");
+   Check(VGExecutionSLProgress(true,TRADE_RETCODE_DONE,true) &&
+         VGExecutionSLProgress(true,TRADE_RETCODE_NO_CHANGES,true),
+         "Actual server readback authorizes next SL modification");
+   Check(!VGExecutionSLProgress(true,TRADE_RETCODE_DONE,false) &&
+         !VGExecutionSLProgress(true,TRADE_RETCODE_NO_CHANGES,false) &&
+         !VGExecutionSLProgress(false,TRADE_RETCODE_TIMEOUT,true) &&
+         !VGExecutionSLProgress(true,TRADE_RETCODE_INVALID_STOPS,true),
+         "Unconfirmed or rejected SL cannot advance the burst");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -594,6 +633,7 @@ int OnInit()
    MonetaryExitScenarios();
    HybridExitScenarios();
    ShadowExitScenarios();
+   ExecutionScenarios();
    Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
          "Shortfall cannot invent missing protection or become negative");
