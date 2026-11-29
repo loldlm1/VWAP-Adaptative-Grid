@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — integration candidate (unreleased)
+## 0.3.0 — experimental baseline (2026-11-29)
 
 - #30: compact flat and grouped active Pandora panel, independent panel-only palette and read-only Info/Main diagnostics; chart/strategy unchanged. #31: first normalized smoke audit, structural/budget/invalid-context rejection diagnosis and research next steps; native visual and operational gates remain pending.
 
@@ -8,7 +8,7 @@
 
 - #22–#24: independent planning policy, immutable normalized budget and initial risk, schema-6 compatibility, deterministic bounded structural scenarios and live-exposure revalidation with existing monetary closure.
 - #25–#27: schema-3 risk events and R multiples, observational alternative-budget selection and RBR, cached Pandora risk display.
-- #28: static integrated review, native qualification and matched research protocol pending. No selected preset or release.
+- #28: owner-reported native compilation and 144/144 cumulative checks, compact FLAT screenshot, ten exploratory policy/profile runs and exact shared LEGACY/ADAPTIVE control traces; two observed budget exits, one realized budget breach. Owner authorized experimental closeout with outstanding operational, parity, migration, equity, OOS and independent-review evidence explicitly deferred. No selected preset or release.
 
 ## 0.2.0 — experimental baseline (2026-11-29)
 

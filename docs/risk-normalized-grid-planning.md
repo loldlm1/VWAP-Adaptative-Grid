@@ -1,6 +1,6 @@
 # Risk-Normalized Adaptive Grid Planning — v0.3.0
 
-Status: grill-with-docs complete. All five rounds (Q1–Q36) approved by the owner; consistency review recorded below. Ready for separately selected to-spec. Immutable reference: v0.2.0 main bd003a90d6e168175525c4919afc3c8f0fe20c20. No implementation, Story, tickets or release authorized.
+Status: v0.3.0 owner-accepted experimental baseline. Q1–Q36, Story #21, tickets #22–#28, #30–#31 and PR #29. Accepted source 6e898e4fed47aba07449c2a9c421e5afd0f1f019; closeout changes documentation only. See validation.md for limitations. LEGACY_PLAN remains default; no selected normalized preset or live authorization.
 
 ## Motivation and existing behavior
 
