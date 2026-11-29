@@ -757,7 +757,7 @@ void FrozenGeometryScenarios()
    Check(VGSelectCrossedAddition(p,1,90.0,70.0)==5 &&
          VGSelectCrossedAddition(p,5,70.0,85.0)==0,"Gap chooses deepest selected entry and retires shallower levels");
    Check(!VGBuildGeometry(ladder,signal,cfg,20,p),"Geometry missing initial entry rejected");
-   Check(!VGBuildGeometry(ladder,signal,cfg,85,p),"Geometry exceeding selected count rejected");
+   Check(!VGBuildGeometry(ladder,signal,cfg,15,p),"Geometry exceeding selected count rejected");
    signal.direction=VG_SELL; signal.pivot_index=2; signal.pivot=70.0;
    Check(VGBuildGeometry(ladder,signal,cfg,21,p) && VGInvalidation(p)==95.0 &&
          VGReachedDepth(p,85.0)==4 && VGSelectCrossedAddition(p,1,70.0,90.0)==5,
@@ -777,8 +777,24 @@ void FrozenGeometryScenarios()
          migrated.requested_policy==RISK_NORMALIZED && VGPlanMask(migrated.plan)==7 &&
          migrated.risk_budget==20.0 && !migrated.geometry_metrics_known && migrated.ids[0]==42,
          "V6 migration retains contiguous selection and normalized budget without invented metrics");
+
    migrated.plan.selected_mask=5;
    Check(!VGValidateBasketRecord(migrated),"Original policy rejects sparse persisted geometry");
+   migrated.planning_policy=RECOVERY_EFFICIENT; migrated.requested_policy=RECOVERY_EFFICIENT;
+   migrated.geometry_rule=SPACING_FIRST; migrated.prefer_multi_entry=true;
+   migrated.geometry_entry_cap=2; migrated.geometry_invalidation_offset=1;
+   migrated.volatility_ready=true; migrated.geometry_metrics_known=true; migrated.planning_sigma=5.0;
+   migrated.geometry_rbr=0.5; migrated.geometry_nrd=1.0; migrated.geometry_nsc=2.0;
+   migrated.geometry_ase=0.6931471805599453; migrated.geometry_peak_lots=0.02;
+   Check(VGValidateBasketRecord(migrated),"Schema 7 retains a valid sparse active geometry and its frozen diagnostics");
+   migrated.pending_level=2; migrated.pending_time=D'2026.11.23 10:00:00';
+   Check(!VGValidateBasketRecord(migrated),"Excluded persisted entry intent cannot authorize exposure");
+   migrated.pending_level=3;
+   Check(VGValidateBasketRecord(migrated),"Selected persisted entry intent retains its original index");
+   migrated.geometry_invalidation_offset=2;
+   Check(!VGValidateBasketRecord(migrated),"Persisted geometry rejects an inconsistent frozen invalidation offset");
+   migrated.geometry_invalidation_offset=1; migrated.geometry_entry_cap=1;
+   Check(!VGValidateBasketRecord(migrated),"Persisted geometry rejects selection beyond the frozen entry cap");
   }
 
 // --- Geometry feasibility and recovery metrics ---
@@ -860,6 +876,27 @@ void GeometrySelectionScenarios()
    a[0].status=VG_PLAN_BUDGET;
    Check(VGSelectGeometry(a,3,RECOVERY_FIRST,true,fallback)==-1 && !fallback,
          "No financially feasible geometry rejects opportunity without diagnostic fallback");
+   // Same depth and entry count, different internal real-pivot selection.
+   VGPlanResult tied[2];
+   for(int i=0;i<2;i++)
+     {
+      ZeroMemory(tied[i]); tied[i].status=VG_PLAN_FEASIBLE; tied[i].complete=true;
+      tied[i].geometry_metrics_complete=true;
+      VGBuildGeometry(ladder,signal,cfg,i==0 ? 13 : 11,tied[i].plan);
+      tied[i].coverage=15.0; tied[i].loss=12.0; tied[i].rbr=0.5;
+      tied[i].nrd=1.0; tied[i].peak_lots=0.03; tied[i].ase=0.7;
+     }
+   Check(VGSelectGeometry(tied,2,RECOVERY_FIRST,true,fallback)==1,
+         "Exact metric ties choose canonical original structural indices");
+   VGPlanResult temp=tied[0]; tied[0]=tied[1]; tied[1]=temp;
+   Check(VGSelectGeometry(tied,2,RECOVERY_FIRST,true,fallback)==0,
+         "Canonical tie is independent of enumeration order");
+   tied[0].loss=11.0; tied[0].nrd=0.8; tied[0].ase=1.2;
+   tied[1].ase=0.15;
+   Check(!VGGeometryOnFrontier(tied,2,1,2,false) &&
+         VGGeometryOnFrontier(tied,2,1,2,true) &&
+         VGSelectGeometry(tied,2,SPACING_FIRST,true,fallback)==1,
+         "Seventh ASE objective preserves a spacing-efficient candidate dominated on six objectives");
    VGVWAPSnapshot micro; ZeroMemory(micro);
    const datetime now=D'2026.11.23 10:10:00';
    micro.valid=true; micro.anchor=D'2026.11.23 10:00:00'; micro.sigma=2.0; micro.observations=9;

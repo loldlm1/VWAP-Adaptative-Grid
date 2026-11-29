@@ -366,13 +366,14 @@ private:
            {
             const double mfe=(m_record.net_metrics_started ? MathMax(0.0,m_record.maximum_net) : EMPTY_VALUE);
             vg_research.Event("GEOMETRY_RESULT",m_record.identity,0,
-               StringFormat("requested=%s;effective=%s;rule=%s;prefer_multi=%d;fallback=%s;mask=%d;planned_entries=%d;planned_depth=%d;reached=%d;executed=%d;deepest=%d;net=%s;budget_r=%s;planned_r=%s;mfe=%s;capture=%s;giveback=%s;peak_lots=%s",
+               StringFormat("requested=%s;effective=%s;rule=%s;prefer_multi=%d;fallback=%s;mask=%d;planned_entries=%d;planned_depth=%d;reached=%d;executed=%d;deepest=%d;net=%s;budget_r=%s;planned_r=%s;mfe=%s;capture=%s;giveback=%s;peak_lots=%s;selected_fill_ratio=%s",
                   EnumToString(m_record.requested_policy),EnumToString(m_record.planning_policy),
                   EnumToString(m_record.geometry_rule),(int)m_record.prefer_multi_entry,EnumToString(m_record.geometry_fallback),
                   VGPlanMask(m_record.plan),VGPlannedCount(m_record.plan),m_record.plan.depth,m_record.reached,m_record.executed,m_record.deepest,
                   VGRNum(m_deal_net),VGRNum(VGRiskMultiple(m_deal_net,budget)),VGRNum(VGRiskMultiple(m_deal_net,initial)),
                   VGRNum(mfe),VGRNum(VGRiskMultiple(m_deal_net,mfe)),
-                  VGRNum(VGValidNumber(mfe) ? mfe-m_deal_net : EMPTY_VALUE),VGRNum(m_record.peak_volume)));
+                  VGRNum(VGValidNumber(mfe) ? mfe-m_deal_net : EMPTY_VALUE),VGRNum(m_record.peak_volume),
+                  VGRNum(VGRiskMultiple((double)m_record.executed,(double)VGPlannedCount(m_record.plan)))));
            }
          if(m_shadow_seen!=m_record.identity) vg_research.Event("SHADOW_NOT_STARTED",m_record.identity,0,"reason=no_observed_activation_opportunity");
          if(m_record.profit_active) vg_research.Event("PROFIT_PEAK",m_record.identity,0,
@@ -1804,7 +1805,7 @@ public:
          if(!VGRiskBudget(equity,m_config.grid_risk_percent,m_config.loss_cap,budget))
            { if(research) ResearchAlternatives(tick,signal,ladder,context,observed_equity); ResearchPlanningReject("INVALID_BUDGET"); Status("ENTRY BLOCKED: invalid normalized budget"); return; }
          CVGPlanningMarket market; market.symbol=m_symbol;
-         VGPlanResult selected;
+         VGPlanResult selected; ZeroMemory(selected);
          bool feasible=false;
          VGPlanResult geometries[VG_MAX_GEOMETRIES]; int count=0;
          if(geometry && ready)
@@ -1870,6 +1871,8 @@ public:
       m_record.volatility_ready=ready;
       m_record.planning_sigma=(geometry && micro.valid ? micro.sigma : EMPTY_VALUE);
       m_record.geometry_metrics_known=(effective==RECOVERY_EFFICIENT);
+      m_record.geometry_entry_cap=(geometry ? m_config.max_levels : 0);
+      m_record.geometry_invalidation_offset=(geometry ? m_config.invalidation_offset : 0);
       m_record.geometry_rbr=(m_record.geometry_metrics_known ? geometry_selected.rbr : EMPTY_VALUE);
       m_record.geometry_nrd=(m_record.geometry_metrics_known ? geometry_selected.nrd : EMPTY_VALUE);
       m_record.geometry_nsc=(m_record.geometry_metrics_known ? geometry_selected.nsc : EMPTY_VALUE);

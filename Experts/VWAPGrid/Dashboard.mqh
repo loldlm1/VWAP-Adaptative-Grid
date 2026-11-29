@@ -333,7 +333,7 @@ private:
       if(basket.geometry_fallback==VG_GEOMETRY_VOLATILITY) vol="FALLBACK: VOLATILITY";
       else if(basket.geometry_fallback==VG_GEOMETRY_METRICS) vol="FALLBACK: METRICS";
       AddRow(rows,n,"Volatility / plan",vol,basket.geometry_fallback==VG_GEOMETRY_NONE ? VG_UI_VALUE : VG_UI_WARNING);
-      AddRow(rows,n,"Geometry",GeometryText(basket));
+      AddRow(rows,n,"Geometry F/P/X/R/M",GeometryText(basket));
       AddRow(rows,n,"Plan / fills / pressure",IntegerToString(VGPlannedCount(basket.plan))+" / "+
              IntegerToString(basket.executed)+" / "+IntegerToString(basket.depth));
       AddRow(rows,n,"Initial risk / sigma",RiskAmount(basket.initial_risk)+" / "+RiskAmount(basket.planning_sigma));
@@ -729,7 +729,7 @@ public:
       Clamp();
       Box("panel",m_x,m_y,350,PanelHeight(),VG_UI_SURFACE);
       Box("header",m_x+1,m_y+1,280,23,VG_UI_HEADER,true);
-      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.3.0",VG_UI_SECTION,10);
+      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.4.0",VG_UI_SECTION,10);
       PanelButton("toggle",324,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {

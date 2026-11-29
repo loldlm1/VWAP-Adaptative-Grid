@@ -191,6 +191,7 @@ struct VGBasketRecord
    VG_GEOMETRY_RULE geometry_rule;
    VG_GEOMETRY_FALLBACK geometry_fallback;
    bool prefer_multi_entry,volatility_ready,geometry_metrics_known;
+   int geometry_entry_cap,geometry_invalidation_offset;
    double planning_sigma,geometry_rbr,geometry_nrd,geometry_nsc,geometry_ase,geometry_peak_lots;
   };
 
@@ -428,8 +429,16 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
       if(stored.requested_policy==RECOVERY_EFFICIENT)
         {
          if(stored.geometry_rule<RECOVERY_FIRST || stored.geometry_rule>COVERAGE_FIRST) return false;
+         if(stored.phase!=VG_FLAT &&
+            (stored.geometry_entry_cap<1 || stored.geometry_invalidation_offset<1 ||
+             VGPlannedCount(stored.plan)>stored.geometry_entry_cap ||
+             (int)stored.plan.direction*(VGLevelIndex(stored.plan,stored.plan.depth)-stored.plan.invalidation_index)!=
+                stored.geometry_invalidation_offset)) return false;
          if(stored.planning_policy==RISK_NORMALIZED &&
-            stored.geometry_fallback!=VG_GEOMETRY_VOLATILITY && stored.geometry_fallback!=VG_GEOMETRY_METRICS) return false;
+            ((stored.geometry_fallback!=VG_GEOMETRY_VOLATILITY && stored.geometry_fallback!=VG_GEOMETRY_METRICS) ||
+             stored.geometry_metrics_known ||
+             (stored.geometry_fallback==VG_GEOMETRY_VOLATILITY && stored.volatility_ready) ||
+             (stored.geometry_fallback==VG_GEOMETRY_METRICS && !stored.volatility_ready))) return false;
          if(stored.planning_policy==RECOVERY_EFFICIENT &&
             (!stored.volatility_ready || !VGValidNumber(stored.planning_sigma) || stored.planning_sigma<=0.0 ||
              !stored.geometry_metrics_known || stored.geometry_fallback!=VG_GEOMETRY_NONE ||
@@ -437,6 +446,8 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
              !VGValidNumber(stored.geometry_nrd) || stored.geometry_nrd<0.0 ||
              !VGValidNumber(stored.geometry_nsc) || stored.geometry_nsc<0.0 ||
              !VGValidNumber(stored.geometry_peak_lots) || stored.geometry_peak_lots<=0.0 ||
+             (VGPlannedCount(stored.plan)==1 && stored.geometry_ase!=EMPTY_VALUE) ||
+             (VGValidNumber(stored.geometry_ase) && stored.geometry_ase<0.0) ||
              (stored.geometry_rule==SPACING_FIRST && VGPlannedCount(stored.plan)>1 && !VGValidNumber(stored.geometry_ase)))) return false;
         }
       else if(stored.geometry_fallback!=VG_GEOMETRY_NONE) return false;

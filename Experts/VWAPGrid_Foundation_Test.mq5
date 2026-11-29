@@ -1,4 +1,4 @@
-#property version "1.030"
+#property version "1.040"
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\FoundationTests.mqh"
 
