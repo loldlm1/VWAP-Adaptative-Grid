@@ -10,3 +10,7 @@
 - One cumulative native test EA; owner passed 57 assertions on prior revision. 72 assertions and integrated runtime/visual/Demo QA pending for this candidate.
 
 No release, deployment, profitability or real-trading approval is implied.
+
+### Research amendment (T08 / #10)
+
+- Optional local buffered diagnostic CSV; blocked crossings, preflight categories, owned deal ledger, net excursions and 60-minute post-exit observation. No trading rule changes. Native parity and CSV QA pending.

@@ -2,7 +2,7 @@
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
-#include "VWAPGrid\BasketState.mqh"
+#include "VWAPGrid\Research.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -335,6 +335,39 @@ void DurableStateScenarios()
          "Unknown full close requires deal evidence");
   }
 
+void ResearchScenarios()
+  {
+   VGRExcursion x;
+   ZeroMemory(x);
+   VGRObserveNet(x,1000,true,-5.0);
+   VGRObserveNet(x,2000,true,3.0);
+   VGRObserveNet(x,3000,true,8.0);
+   Check(x.valid && x.minimum==-5.0 && x.maximum==8.0 && x.first_be==2000 &&
+         x.underwater==1000,"Research net excursions and underwater timing");
+   VGRObserveNet(x,4000,false,0.0);
+   VGRObserveNet(x,5000,true,-2.0);
+   Check(x.unknown==2000 && x.underwater==1000 && x.maximum==8.0,
+         "Missing net samples are not treated as profit or known time");
+   VGRPost p;
+   ZeroMemory(p);
+   p.start=1000; p.direction=VG_BUY; p.reference=100.0; p.boundary=95.0;
+   VGRPostObserve(p,2000,104.0);
+   VGRPostObserve(p,3000,94.0);
+   VGRPostObserve(p,4000,110.0);
+   Check(p.best==10.0 && p.worst==-6.0 && p.first_boundary==3000 &&
+         p.best_before_boundary==4.0 && p.best_time==4000,
+         "Post-exit favorable excursion after boundary is distinguished");
+   VGRPostObserve(p,3601001,200.0);
+   Check(p.best==10.0 && p.last==4000,"Post-exit horizon excludes later prices");
+   ZeroMemory(p);
+   p.start=1000; p.direction=VG_SELL; p.reference=100.0; p.boundary=105.0;
+   VGRPostObserve(p,2000,96.0);
+   VGRPostObserve(p,3000,106.0);
+   VGRPostObserve(p,4000,90.0);
+   Check(p.best==10.0 && p.worst==-6.0 && p.first_boundary==3000 &&
+         p.best_before_boundary==4.0,"SELL post-exit excursion mirrors BUY");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -346,6 +379,7 @@ int OnInit()
    PressureTrailingScenarios();
    RecoveryScenarios();
    DurableStateScenarios();
+   ResearchScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
    return g_failures==0 ? INIT_SUCCEEDED : INIT_FAILED;

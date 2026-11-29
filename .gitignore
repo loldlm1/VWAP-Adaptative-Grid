@@ -21,3 +21,6 @@ __pycache__/
 # Generated research output (retain only intentionally reviewed artifacts)
 artifacts/
 reports/
+
+# Private diagnostic exports
+VWAPGrid_Research_*.csv

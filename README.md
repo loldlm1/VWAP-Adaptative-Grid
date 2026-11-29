@@ -18,3 +18,7 @@ Development is conducted in ChatGPT chat with GitHub, following the pinned Matt 
 MQL5 / MT5, one deterministic engine, no runtime AI, no arbitrary martingale multiplier. Starting at broker minimum volume does not cap basket loss. Gaps, slippage, costs and sustained trends can produce substantial losses. Research results must establish whether the hypothesis is viable before live use.
 
 Repository name retains its original spelling; project documentation uses "Adaptive".
+
+### Research diagnostics (T08)
+
+Enable `Research_Debug` in a single real-tick tester run to export a local CSV. See [research export](docs/research-export.md). Default false; excluded from optimization.

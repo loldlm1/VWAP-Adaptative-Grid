@@ -79,6 +79,7 @@ Process each trading tick in this order: (1) reconcile actual positions, orders 
 | Max_Grid_Loss_Money | 0 | Optional account-currency loss cap |
 | Magic_Number | 26112801 | Unique ownership |
 | Show_Visuals | true | Display only; no influence on trades |
+| Research_Debug | false | Local research CSV only; never an optimization dimension |
 
 Require Micro_Timeframe < Pivot_Timeframe < Macro_Timeframe, with Micro_Timeframe exactly dividing fixed Pivot_Timeframe periods and explicit calendar alignment checks for variable periods. Both VWAPs use M1 source data; chart timeframe is not an input to decisions. Validate input relationships, offsets, available references and broker constraints. Keep 60 sessions, minimum 20 valid observations, 10 changes, P80, 0.60 and 2 resume bars fixed internally initially. Do not add speculative filters or optimization dimensions.
 
@@ -89,3 +90,7 @@ Demo, live and visual Strategy Tester: macro/micro VWAP, bands, current/frozen p
 ## 10. Scope and specification handoff
 
 No runtime AI, news/calendar filter, multi-symbol portfolio engine, arbitrary martingale multipliers, unbounded averaging, paid services or real trading during development. The delivered EA must support Demo/Real and hedging Strategy Tester without artificial restrictions; non-hedging is unsupported. Independent symbol instances are supported. Q1–Q32 are approved. The next explicit Matt stage is to-spec. Translate this design into verifiable requirements, including exact structural plan selection, default magic identifier, tick-size rounding, cost attribution, directional history sampling, durable basket identity/reconciliation and bounded retry mechanics. These technical details must preserve the approved behavior, not introduce unapproved inputs or strategy rules. Surface material conflicts or decisions before implementation. Research windows, optimization objectives and acceptance thresholds must be chosen before running research, not fitted to forward results.
+
+## 11. Research amendment (T08 / #10)
+
+Owner-approved optional diagnostics, without changing trading rules. See [research export](research-export.md) for schema, limitations and native parity requirements. The prior 144 strategy combinations remain unchanged.

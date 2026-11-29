@@ -1086,7 +1086,11 @@ public:
       if(m_record.executed<=m_record.fixed_tp_max && FixedTarget(0.0,0.0,m_record.deepest,target) &&
          (m_record.plan.direction==VG_BUY ? quote>=target : quote<=target) &&
          Project(quote,0.0,0.0,net) && net>0.0)
-        { Closing("fixed TP"); SendClose(tick); return false; }
+        {
+         if(vg_research.Enabled()) vg_research.Event("FIXED_TP_HIT",m_record.identity,0,
+             "target="+VGRNum(target)+";net_est="+VGRNum(net));
+         Closing("fixed TP"); SendClose(tick); return false;
+        }
       ManageTrailing(tick,quote);
       return false;
      }
@@ -1125,8 +1129,15 @@ public:
       m_sequence++;
       m_record.identity=(long)tick.time_msc+m_sequence;
       m_record.phase=VG_OPENING;
-      if(vg_research.Enabled()) vg_research.Event("BASKET_INTENT",m_record.identity,1,
-          "planned="+IntegerToString(plan.depth)+";loss="+VGRNum(loss)+";margin="+VGRNum(margin));
+      if(vg_research.Enabled())
+        {
+         string frozen="";
+         for(int i=0;i<plan.ladder.count;i++) frozen+=(i==0 ? "" : "|")+VGRNum(plan.ladder.prices[i]);
+         vg_research.Event("BASKET_INTENT",m_record.identity,1,
+          "planned="+IntegerToString(plan.depth)+";direction="+IntegerToString((int)plan.direction)+
+          ";start_index="+IntegerToString(plan.start)+";frozen="+frozen+
+          ";invalidation="+VGRNum(VGInvalidation(plan))+";loss="+VGRNum(loss)+";margin="+VGRNum(margin));
+        }
       if(!SendEntry(tick,1,volume) && m_record.phase==VG_OPENING && m_record.pending_level==0)
         { ResetRecord(); if(!Save()) Recovery("cannot persist rejected entry"); }
      }

@@ -119,6 +119,9 @@ public:
       StringReplace(safe,":","_"); StringReplace(safe,"*","_"); StringReplace(safe,"?","_");
       const string stamp=StringFormat("%I64d_%I64u",(long)TimeLocal(),GetTickCount64());
       m_name="VWAPGrid_Research_"+safe+"_"+stamp+".csv";
+      if(FileIsExist(m_name,FILE_COMMON))
+         m_name="VWAPGrid_Research_"+safe+"_"+stamp+"_"+IntegerToString((long)GetMicrosecondCount())+".csv";
+      if(FileIsExist(m_name,FILE_COMMON)) { Print("VG RESEARCH: name collision; export disabled"); return; }
       m_file=FileOpen(m_name,FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON,0,CP_UTF8);
       if(m_file==INVALID_HANDLE) { Print("VG RESEARCH: cannot open export; trading unchanged"); return; }
       m_seq=0; m_time=0; m_bid=EMPTY_VALUE; m_ask=EMPTY_VALUE;
@@ -159,8 +162,10 @@ public:
       for(int i=ArraySize(m_post)-1;i>=0;i--)
         {
          VGRPost p=m_post[i];
-         if(m_time>p.start+3600000)
+         if(m_time>=p.start+3600000)
            {
+            if(m_time==p.start+3600000)
+               VGRPostObserve(p,m_time,p.direction==VG_BUY ? tick.bid : tick.ask);
             PostResult(p,true);
             const int last=ArraySize(m_post)-1;
             m_post[i]=m_post[last]; ArrayResize(m_post,last);
@@ -196,6 +201,7 @@ public:
      {
       if(!Enabled()) return;
       const bool observed=m_started && m_active==id && m_exc.valid;
+      if(observed) VGRObserveNet(m_exc,m_time,true,net);
       const double mfe=(observed ? MathMax(0.0,m_exc.maximum) : EMPTY_VALUE);
       const double mae=(observed ? MathMax(0.0,-m_exc.minimum) : EMPTY_VALUE);
       Event("BASKET_CLOSED",id,0,StringFormat("reason=%s;net=%s;planned=%d;reached=%d;filled=%d;fill_ratio=%s;mfe=%s;mae=%s;capture=%s;first_sample_ms=%I64d;first_be_ms=%I64d;time_to_be_ms=%I64d;underwater_ms=%I64d;unknown_ms=%I64d",

@@ -31,6 +31,12 @@ CVGBasketEngine g_basket;
 CVGMarketRegime g_regime;
 string g_last_status="";
 CVGDashboard g_dashboard;
+datetime g_research_minute=0;
+VGPivotLadder g_research_ladder;
+double g_research_bid=0.0,g_research_ask=0.0;
+bool g_research_baseline=false;
+string g_research_regime="";
+
 
 int OnInit()
   {
@@ -65,6 +71,8 @@ int OnInit()
    g_regime.Init(g_config);
    g_signals.Reset();
    g_last_status="";
+   g_research_minute=0; g_research_baseline=false; g_research_regime="";
+   VGClearLadder(g_research_ladder);
    if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
    vg_research.Init(Research_Debug,_Symbol,g_config);
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
@@ -89,12 +97,6 @@ void RenderDashboard(const MqlTick &tick,const VGVWAPSnapshot &macro,
    g_dashboard.Render(tick.time,macro,micro,ladder,basket,direction,regime,
                       g_regime.State(relevant),Standard_Deviation,signal_status);
   }
-
-datetime g_research_minute=0;
-VGPivotLadder g_research_ladder;
-double g_research_bid=0.0,g_research_ask=0.0;
-bool g_research_baseline=false;
-string g_research_regime="";
 
 void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
                     const VGVWAPSnapshot &micro,const VGPivotLadder &ladder,const bool flat)
