@@ -10,6 +10,11 @@ struct VGBasketView
    bool active,net_known,cost_known,trailing_armed,profit_active;
    VG_EXIT_POLICY exit_policy;
    double profit_lock_percent;
+   VG_PLANNING_POLICY planning_policy;
+   double initiation_equity,risk_percent,risk_budget,actual_risk,remaining_risk;
+   long actual_risk_ms,remaining_risk_ms;
+   int structural_max;
+   bool risk_overrun,remaining_stale;
    VGProtectionView protection;
    VG_BASKET_PHASE phase;
    VGPlan plan;
@@ -1805,6 +1810,11 @@ public:
       out.exit_policy=(m_record.phase==VG_FLAT ? m_config.exit_policy : m_record.exit_policy);
       out.profit_lock_percent=(m_record.phase==VG_FLAT ? m_config.profit_lock_percent : m_record.profit_lock_percent);
       out.profit_active=m_record.profit_active;
+      out.planning_policy=(m_record.phase==VG_FLAT ? m_config.planning_policy : m_record.planning_policy);
+      out.initiation_equity=EMPTY_VALUE; out.risk_budget=EMPTY_VALUE;
+      out.risk_percent=(out.planning_policy==RISK_NORMALIZED ? (m_record.phase==VG_FLAT ? m_config.grid_risk_percent : m_record.risk_percent) : EMPTY_VALUE);
+      out.actual_risk=EMPTY_VALUE; out.remaining_risk=EMPTY_VALUE;
+      out.remaining_stale=true;
       out.protection.peak=EMPTY_VALUE; out.protection.desired=EMPTY_VALUE;
       out.protection.group_net=EMPTY_VALUE; out.protection.broker_net=EMPTY_VALUE;
       out.protection.shortfall=EMPTY_VALUE;
@@ -1816,6 +1826,15 @@ public:
       out.trail_net=EMPTY_VALUE; out.invalidation_net=EMPTY_VALUE;
       if(!out.active) return;
       out.plan=m_record.plan;
+      out.structural_max=m_record.structural_max;
+      if(out.planning_policy==RISK_NORMALIZED)
+        {
+         out.initiation_equity=m_record.initiation_equity;
+         out.risk_budget=m_record.risk_budget;
+         out.actual_risk=m_actual_risk; out.remaining_risk=m_remaining_risk;
+         out.actual_risk_ms=m_risk_ms; out.remaining_risk_ms=m_remaining_ms;
+         out.remaining_stale=m_remaining_stale; out.risk_overrun=m_risk_overrun;
+        }
       out.depth=m_record.reached; out.executed=m_record.executed;
       out.deepest=m_record.deepest; out.filled_mask=m_record.filled_mask;
       out.missed_mask=m_record.missed_mask;

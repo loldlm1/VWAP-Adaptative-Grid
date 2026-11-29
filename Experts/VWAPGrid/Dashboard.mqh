@@ -352,7 +352,8 @@ private:
    int PanelHeight()
      {
       if(m_minimized) return 25;
-      return m_have_view && m_view_basket.exit_policy==ADAPTIVE ? 406 : 292;
+      const int base=(m_have_view && m_view_basket.exit_policy==ADAPTIVE ? 406 : 292);
+      return base+(m_have_view && m_view_basket.planning_policy==RISK_NORMALIZED ? 152 : 19);
      }
 
    void Clamp()
@@ -486,11 +487,11 @@ public:
       Clamp();
       Box("panel",m_x,m_y,350,PanelHeight(),VG_PANEL);
       Box("header",m_x+1,m_y+1,320,23,VG_BACKGROUND,true);
-      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.2.0",VG_ACCENT,10);
+      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.3.0",VG_ACCENT,10);
       ToggleButton();
       if(m_minimized)
         {
-         for(int i=0;i<18;i++)
+         for(int i=0;i<26;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          DeleteKey("status"); DeleteKey("signal");
         }
@@ -524,11 +525,28 @@ public:
                 IntegerToString(basket.protection.confirmed)+"/"+IntegerToString(basket.protection.members)+" confirmed" : "-",
                 basket.profit_active && basket.protection.confirmed<basket.protection.members ? VG_HIGHLIGHT : VG_TEXT);
            }
-         else
-           for(int i=12;i<18;i++)
-             { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
-         const int extra=(adaptive ? 114 : 0);
-         Label("status",m_x+10,m_y+261+extra,Short(basket.status,52),VG_ACCENT,9);
+         const int risk_row=(adaptive ? 18 : 12);
+         const bool normalized=(basket.planning_policy==RISK_NORMALIZED);
+         Row(risk_row,"Planning policy",normalized ? "RISK_NORMALIZED" : "LEGACY_PLAN",VG_INFO);
+         int rows=risk_row+1;
+         if(normalized)
+           {
+            Row(rows++,"Initiation equity",Money(basket.initiation_equity));
+            Row(rows++,"Budget / risk %",Money(basket.risk_budget)+" / "+DoubleToString(basket.risk_percent,2)+"%",VG_HIGHLIGHT);
+            Row(rows++,"Structural / planned",basket.active && basket.structural_max>0 ? IntegerToString(basket.structural_max)+" / "+IntegerToString(basket.plan.depth) : "n/a");
+            Row(rows++,"Actual risk est.",Money(basket.actual_risk),basket.risk_overrun ? VG_SELL_COLOR : VG_TEXT);
+            Row(rows++,"Remaining plan est.",Money(basket.remaining_risk)+(basket.remaining_stale && VGValidNumber(basket.remaining_risk) ? " (last)" : ""));
+            const double utilization=(VGValidNumber(basket.remaining_risk) && VGValidNumber(basket.risk_budget) && basket.risk_budget>0.0 ?
+                  100.0*basket.remaining_risk/basket.risk_budget : EMPTY_VALUE);
+            Row(rows++,"Plan utilization",VGValidNumber(utilization) ? DoubleToString(utilization,1)+"% (last)" : "n/a");
+            Row(rows++,"Risk status",basket.risk_overrun ? "OVERRUN / ADDS BLOCKED" :
+                 (VGValidNumber(basket.actual_risk) ? (basket.cost_known ? "ESTIMATED" : "PROVISIONAL") : "n/a"),
+                 basket.risk_overrun ? VG_SELL_COLOR : VG_INFO);
+           }
+         for(int i=rows;i<26;i++)
+            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
+         const int extra=(adaptive ? 114 : 0)+(normalized ? 152 : 19);
+         Label("status",m_x+10,m_y+261+extra,Short(basket.risk_overrun ? "RISK OVERRUN - ADDITIONS BLOCKED" : basket.status,52),VG_ACCENT,9);
          Label("signal",m_x+10,m_y+275+extra,Short(signal_status,52),VG_MUTED,8);
         }
       if(m_dirty) { ChartRedraw(); m_dirty=false; }
