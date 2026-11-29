@@ -1,6 +1,6 @@
 #ifndef VWAP_GRID_RESEARCH_MQH
 #define VWAP_GRID_RESEARCH_MQH
-#include "BasketState.mqh"
+#include "ExitPolicy.mqh"
 
 string VGRNum(const double value)
   { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
@@ -73,6 +73,8 @@ private:
    double m_last_volume;
    long m_last_sample;
    bool m_started;
+   long m_protection_id,m_peak_sample;
+   string m_block_key,m_sync_key,m_attempt_key;
 
    void Flush()
      {
@@ -126,10 +128,11 @@ public:
       if(m_file==INVALID_HANDLE) { Print("VG RESEARCH: cannot open export; trading unchanged"); return; }
       m_seq=0; m_time=0; m_bid=EMPTY_VALUE; m_ask=EMPTY_VALUE;
       m_active=0; m_last_volume=0.0; m_last_sample=0; m_started=false;
+      m_protection_id=0; m_peak_sample=0; m_block_key=""; m_sync_key=""; m_attempt_key="";
       ZeroMemory(m_exc);
       ArrayResize(m_post,0);
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
-      Event("RUN",0,0,StringFormat("schema=1;version=0.1.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d",
+      Event("RUN",0,0,StringFormat("schema=2;version=0.2.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s",
                   symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
                   EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
                   EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
@@ -141,7 +144,8 @@ public:
                   VGRNum(SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX)),
                   (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),
                   (int)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL),
-                  VGRNum(AccountInfoDouble(ACCOUNT_BALANCE)),(int)AccountInfoInteger(ACCOUNT_LEVERAGE)));
+                  VGRNum(AccountInfoDouble(ACCOUNT_BALANCE)),(int)AccountInfoInteger(ACCOUNT_LEVERAGE),EnumToString(c.exit_policy),
+                  VGRNum(c.exit_policy==ADAPTIVE ? c.profit_lock_percent : 50.0)));
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 
@@ -153,6 +157,41 @@ public:
                             m_seq,m_time,id,VGRField(kind),level,VGRNum(m_bid),
                             VGRNum(m_ask),VGRField(detail));
       if(StringLen(m_buffer)>=32768) Flush();
+     }
+
+   void Protection(const long id,const VGExitDecision &d,const VGExitState &prior,
+                   const VGProtectionView &p,const bool costs_known,const double volume,
+                   const bool rejected)
+     {
+      if(!Enabled() || id<=0) return;
+      if(m_protection_id!=id)
+        {
+         m_protection_id=id; m_peak_sample=0; m_block_key=""; m_sync_key=""; m_attempt_key="";
+        }
+      const string detail=StringFormat("active=%d;route=%s;activation_ms=%I64d;target=%s;current_net=%s;cost_known=%d;volume=%s;peak=%s;desired=%s;money_stop=%s;structural_stop=%s;committed_stop=%s;group_net_est=%s;broker_net_est=%s;shortfall=%s;confirmed=%d;members=%d",
+         (int)d.next.active,EnumToString(d.next.route),d.next.activation_ms,VGRNum(d.target),
+         VGRNum(d.current_net),(int)costs_known,VGRNum(volume),VGRNum(p.peak),
+         VGRNum(p.desired),VGRNum(d.monetary),VGRNum(d.structural),
+         VGRNum(d.next.active ? d.next.stop : EMPTY_VALUE),VGRNum(p.group_net),
+         VGRNum(p.broker_net),VGRNum(p.shortfall),p.confirmed,p.members);
+      const string reason=(rejected ? "broker_validation" :
+         (!costs_known ? "unknown_cost" : (!VGValidNumber(d.current_net) ? "projection" : "no_feasible_improvement")));
+      const string attempt_key=VGRNum(d.target)+";"+reason;
+      if(d.attempt && !prior.active && (d.activated || d.fallback || m_attempt_key!=attempt_key))
+        { Event("ACTIVATION_ATTEMPT",id,0,detail); m_attempt_key=attempt_key; }
+      if(d.activated && !rejected) Event("PROFIT_ACTIVATED",id,0,detail);
+      if(d.fallback) Event("ACTIVATION_FALLBACK",id,0,detail+";reason="+reason);
+      if(d.next.active && !rejected && (d.activated || (d.next.peak>prior.peak && m_time-m_peak_sample>=1000)))
+        { Event("PROFIT_PEAK",id,0,detail); m_peak_sample=m_time; }
+      if(d.advanced && !rejected) Event("PROFIT_LOCK_UPDATE",id,0,detail);
+      const bool blocked=(rejected || ((d.attempt || prior.active) && !d.advanced &&
+                          (!VGValidNumber(p.group_net) || (VGValidNumber(p.shortfall) && p.shortfall>0.0))));
+      if(blocked && m_block_key!=reason)
+        { Event("PROFIT_LOCK_BLOCKED",id,0,detail+";reason="+reason); m_block_key=reason; }
+      if(!blocked) m_block_key="";
+      const string sync_key=IntegerToString(p.confirmed)+"/"+IntegerToString(p.members)+";"+VGRNum(d.next.active ? d.next.stop : EMPTY_VALUE)+";"+VGRNum(p.broker_net);
+      if(d.next.active && !rejected && sync_key!=m_sync_key)
+        { Event("BROKER_SL_SYNC",id,0,detail); m_sync_key=sync_key; }
      }
 
    void Tick(const MqlTick &tick)
@@ -189,7 +228,7 @@ public:
       m_last_volume=volume;
       const bool new_extreme=valid && (!m_exc.valid || net<m_exc.minimum || net>m_exc.maximum);
       VGRObserveNet(m_exc,m_time,valid,net);
-      if(m_last_sample==0 || m_time/60000!=m_last_sample/60000 || new_extreme && m_time-m_last_sample>=1000)
+      if(m_last_sample==0 || m_time/60000!=m_last_sample/60000 || (new_extreme && m_time-m_last_sample>=1000))
         {
          Event("NET",id,0,"net="+VGRNum(valid ? net : EMPTY_VALUE)+";volume="+VGRNum(volume));
          m_last_sample=m_time;

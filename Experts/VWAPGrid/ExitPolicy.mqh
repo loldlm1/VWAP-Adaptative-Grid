@@ -30,6 +30,52 @@ public:
      }
   };
 
+struct VGProtectionView
+  {
+   double peak,desired,group_net,broker_net,shortfall;
+   int confirmed,members;
+  };
+
+double VGProtectionShortfall(const double desired,const double committed)
+  {
+   if(!VGValidNumber(desired) || !VGValidNumber(committed)) return EMPTY_VALUE;
+   return MathMax(0.0,desired-committed);
+  }
+
+// Per-member server stops are not a simultaneous basket execution.
+void VGProtectionSnapshot(CVGExitProjection &p,const bool costs_known,const bool active,
+                          const double peak,const double percent,const double group_stop,
+                          const double tolerance,VGProtectionView &out)
+  {
+   ZeroMemory(out);
+   out.peak=(active ? peak : EMPTY_VALUE);
+   out.desired=(active ? peak*(percent/100.0) : EMPTY_VALUE);
+   out.group_net=EMPTY_VALUE; out.broker_net=EMPTY_VALUE; out.shortfall=EMPTY_VALUE;
+   out.members=p.count;
+   if(p.count<1 || p.count>VG_MAX_MEMBERS) return;
+   bool valid=costs_known && VGValidNumber(p.ledger) && VGValidNumber(p.cost) && p.cost>=0.0;
+   double total=p.ledger;
+   for(int i=0;i<p.count;i++)
+     {
+      const double sl=p.legs[i].stop;
+      if(group_stop!=0.0 && VGValidNumber(sl) && sl!=0.0 &&
+         (double)p.direction*(sl-group_stop)>=-tolerance) out.confirmed++;
+      if(!valid) continue;
+      double gross;
+      if(sl==0.0 || !VGValidNumber(sl) || !VGValidNumber(p.legs[i].swap) ||
+         !VGProjectedProfit(p.symbol,p.direction,p.legs[i].volume,p.legs[i].price,sl,gross))
+         { valid=false; continue; }
+      total+=gross+p.legs[i].swap-p.legs[i].volume*p.cost;
+     }
+   if(valid && VGValidNumber(total)) out.broker_net=total;
+   if(costs_known && group_stop!=0.0)
+     {
+      double net;
+      if(p.Net(group_stop,net)) out.group_net=net;
+     }
+   out.shortfall=VGProtectionShortfall(out.desired,out.group_net);
+  }
+
 struct VGExitMarket
   {
    double quote,tick_size,stops,freeze;

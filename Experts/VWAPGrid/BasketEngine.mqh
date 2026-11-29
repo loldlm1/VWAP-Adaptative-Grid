@@ -293,7 +293,9 @@ private:
       if(vg_research.Enabled())
         {
          ResearchDeals();
-         vg_research.Closed(m_record.identity,m_record.plan.direction,VGInvalidation(m_record.plan),
+         if(m_record.profit_active) vg_research.Event("PROFIT_PEAK",m_record.identity,0,
+         "final=1;peak="+VGRNum(m_record.profit_peak)+";desired="+VGRNum(m_record.profit_peak*m_record.profit_lock_percent/100.0));
+      vg_research.Closed(m_record.identity,m_record.plan.direction,VGInvalidation(m_record.plan),
                             m_deal_net,m_record.plan.depth,m_record.reached,m_record.executed,
                             m_research_exit=="" ? "broker_or_external_see_deal_reason" : m_research_exit);
         }
@@ -830,23 +832,39 @@ private:
       if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
      }
 
-   void ManageAdaptive(const MqlTick &tick,const double quote)
+   void ExitProjection(CVGExitProjection &projection)
      {
-      if(m_live_count<=0 || !m_reconciled || m_dirty || !m_net_known) return;
-      CVGExitProjection projection;
-      projection.symbol=m_symbol;
-      projection.direction=m_record.plan.direction;
-      projection.ledger=m_deal_net;
-      projection.cost=m_cost;
-      projection.count=m_live_count;
+      projection.symbol=m_symbol; projection.direction=m_record.plan.direction;
+      projection.ledger=m_deal_net; projection.cost=m_cost; projection.count=m_live_count;
       for(int i=0;i<m_live_count;i++) projection.legs[i]=m_live[i];
-      VGExitMarket market;
-      market.quote=quote;
-      market.tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+     }
+
+   void ExitMarket(const MqlTick &tick,const double quote,VGExitMarket &market)
+     {
+      market.quote=quote; market.tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
       const double point=SymbolInfoDouble(m_symbol,SYMBOL_POINT);
       market.stops=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_STOPS_LEVEL);
       market.freeze=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_FREEZE_LEVEL);
       market.time_ms=tick.time_msc;
+     }
+
+   void ProtectionView(VGProtectionView &out)
+     {
+      CVGExitProjection p;
+      ExitProjection(p);
+      VGProtectionSnapshot(p,m_cost_known && m_reconciled && !m_dirty,m_record.profit_active,
+         m_record.profit_peak,m_record.profit_lock_percent,
+         m_record.trailing_armed ? m_record.trail_stop : 0.0,
+         SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE)*0.1,out);
+     }
+
+   void ManageAdaptive(const MqlTick &tick,const double quote)
+     {
+      if(m_live_count<=0 || !m_reconciled || m_dirty || !m_net_known) return;
+      CVGExitProjection projection;
+      ExitProjection(projection);
+      VGExitMarket market;
+      ExitMarket(tick,quote,market);
       VGExitState prior;
       prior.active=m_record.profit_active;
       prior.reached=m_record.trail_reached;
@@ -861,11 +879,21 @@ private:
       // Recheck against the same real broker stop rules used by execution.
       if(decision.advanced && !VGStopValid(m_symbol,m_record.plan.direction,tick,decision.next.stop))
         {
+         if(vg_research.Enabled())
+           {
+            VGProtectionView p; ProtectionView(p);
+            vg_research.Protection(m_record.identity,decision,prior,p,m_cost_known,Exposure(),true);
+           }
          if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
          return;
         }
       if(decision.fallback)
         {
+         if(vg_research.Enabled())
+           {
+            VGProtectionView p; ProtectionView(p);
+            vg_research.Protection(m_record.identity,decision,prior,p,m_cost_known,Exposure(),false);
+           }
          if(vg_research.Enabled())
             vg_research.Event("FIXED_TP_HIT",m_record.identity,0,
                "target="+VGRNum(decision.target)+";net_est="+VGRNum(decision.current_net));
@@ -899,6 +927,11 @@ private:
          // research MFE. If this fails, retain the in-memory group protection,
          // prevent new exposure and report loss of restart durability.
          if(!Save()) Status("PROTECTION: persistence unavailable; additions blocked");
+        }
+      if(vg_research.Enabled())
+        {
+         VGProtectionView p; ProtectionView(p);
+         vg_research.Protection(m_record.identity,decision,prior,p,m_cost_known,Exposure(),false);
         }
       if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
      }

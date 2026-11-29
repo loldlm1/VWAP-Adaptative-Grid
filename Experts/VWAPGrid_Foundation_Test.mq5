@@ -539,6 +539,9 @@ int OnInit()
    ExitPolicyStateScenarios();
    MonetaryExitScenarios();
    HybridExitScenarios();
+   Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
+   Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
+         "Shortfall cannot invent missing protection or become negative");
    ResearchScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);
