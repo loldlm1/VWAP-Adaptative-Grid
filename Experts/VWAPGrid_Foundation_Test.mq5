@@ -32,6 +32,9 @@ void WeightedObservations()
    const datetime start=D'2026.11.23 10:00:00';
    SetBar(r[0],start,100.0,1);
    SetBar(r[1],start+60,104.0,3);
+   // Non-flat OHLC bars distinguish HLC3 from close-only calculations.
+   r[0].high=104.0; r[0].low=97.0; r[0].close=99.0;
+   r[1].high=109.0; r[1].low=101.0; r[1].close=102.0;
    SetBar(r[2],start+120,1000.0,999);
    VGVWAPPair pair;
    VGResetPair(pair);
