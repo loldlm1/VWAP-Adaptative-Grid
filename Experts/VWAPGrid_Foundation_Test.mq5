@@ -5,6 +5,7 @@
 #include "VWAPGrid\Research.mqh"
 #include "VWAPGrid\ExitPolicy.mqh"
 #include "VWAPGrid\Execution.mqh"
+#include "VWAPGrid\Planning.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -635,6 +636,50 @@ void RiskPolicyScenarios()
    Check(!VGMigrateBasketV5(old,out),"Incorrect binary version rejected");
   }
 
+class CVGTestPlanningMarket : public CVGPlanningMarket
+  {
+public:
+   virtual bool Profit(const VG_DIRECTION dir,const double lots,const double entry,const double price,double &net)
+     { net=(double)dir*(price-entry)*lots*100.0; return VGValidNumber(net); }
+   virtual bool Margin(const VG_DIRECTION dir,const double lots,const double entry,double &value)
+     { value=lots*100.0; return true; }
+   virtual bool Stop(const VG_DIRECTION dir,const MqlTick &tick,const double price)
+     { return (dir==VG_BUY ? tick.bid-price : price-tick.ask)>=1.0; }
+   virtual bool Filling() { return true; }
+  };
+
+void PlanningScenarios()
+  {
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100.0; c.tick.bid=99.0; c.free_margin=1000.0; c.ledger_known=true;
+   c.fixed_max=2; c.recovery_offset=2; c.tick_size=1.0;
+   VGConfig cfg; ZeroMemory(cfg); cfg.max_levels=2; cfg.fixed_tp_max=2;
+   cfg.recovery_offset=2; cfg.invalidation_offset=1;
+   VGPivotLadder ladder; VGClearLadder(ladder); ladder.count=5;
+   for(int i=0;i<5;i++) ladder.prices[i]=80.0+10.0*i;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=2; signal.pivot=100.0;
+   VGPlanResult all[VG_MAX_PIVOTS],selected; int depth;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,20.0,false,all,selected,depth) &&
+         depth==2 && selected.plan.depth==1 && MathAbs(selected.loss-10.0)<1e-8 &&
+         all[1].status==VG_PLAN_BUDGET,"Budget selects shallower real structural candidate");
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,30.0,false,all,selected,depth) &&
+         selected.plan.depth==2 && selected.visited==2 && selected.complete &&
+         MathAbs(selected.loss-30.0)<1e-8,"Exact budget allows complete two-level envelope");
+   Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,9.0,false,all,selected,depth),
+         "No candidate fits a budget smaller than minimum exposure");
+   signal.direction=VG_SELL; c.tick.bid=100.0; c.tick.ask=101.0;
+   Check(VGSelectRiskPlan(market,c,ladder,signal,cfg,30.0,false,all,selected,depth) &&
+         selected.plan.depth==2 && MathAbs(selected.loss-30.0)<1e-8,"SELL mirrors BUY envelope");
+   c.free_margin=5.0;
+   Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
+         "Funding can reject a risk-affordable candidate");
+   c.free_margin=1000.0; c.ledger_known=false;
+   Check(!VGSelectRiskPlan(market,c,ladder,signal,cfg,100.0,false,all,selected,depth),
+         "Unknown ledger cannot authorize exposure");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -652,6 +697,7 @@ int OnInit()
    ShadowExitScenarios();
    ExecutionScenarios();
    RiskPolicyScenarios();
+   PlanningScenarios();
    Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
          "Shortfall cannot invent missing protection or become negative");
