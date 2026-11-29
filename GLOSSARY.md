@@ -51,3 +51,7 @@
 - **Activation fallback exit:** A profitable full-basket exit at the activation opportunity when initial monetary protection cannot be established and the positive exit projection is valid.
 - **Committed group protection:** The latest accepted favorable-only group stop enforced by the EA, distinct from the desired monetary floor and the separately confirmed broker stop on each position.
 - **Feasible monetary advance:** A favorable improvement to the committed group stop within the currently executable broker constraints; after activation it may protect less than the desired monetary floor.
+- **Conditional structural comparator:** The original exit rules applied to the frozen exposure at a Shadow cohort's start; not a replay of the original entry and averaging sequence.
+- **Shadow horizon:** Maximum observed time for a hypothetical policy to exit before it is recorded as censored.
+- **Protection shortfall:** Positive difference between desired monetary floor and the estimated profit at committed protection, distinct from realized execution slippage.
+- **Profit giveback:** Difference between a policy's valid maximum observed net profit and its exit net profit estimate, or the corresponding observed realized outcome when measuring an actual basket.
