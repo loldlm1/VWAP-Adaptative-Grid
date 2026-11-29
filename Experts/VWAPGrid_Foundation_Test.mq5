@@ -1,8 +1,10 @@
-#property version "0.010"
+#property version "0.020"
 #property description "Cumulative native deterministic scenarios; never sends orders"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketPlan.mqh"
 #include "VWAPGrid\Research.mqh"
+#include "VWAPGrid\ExitPolicy.mqh"
+#include "VWAPGrid\Execution.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 
 int g_failures=0;
@@ -303,7 +305,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=4; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=5; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -333,6 +335,50 @@ void DurableStateScenarios()
    Check(VGCloseResolved(false,false,0.10,0.0,0.0,true,TRADE_RETCODE_TIMEOUT) &&
          !VGCloseResolved(false,false,0.10,0.0,0.0,false,TRADE_RETCODE_TIMEOUT),
          "Unknown full close requires deal evidence");
+  }
+
+void ExitPolicyStateScenarios()
+  {
+   VGConfig c;
+   ZeroMemory(c);
+   c.macro_tf=PERIOD_D1; c.pivot_tf=PERIOD_H1; c.micro_tf=PERIOD_M3;
+   c.pivot_type=Camarilla; c.entry_mode=BANDS; c.deviation=2.0;
+   c.max_levels=6; c.recovery_offset=2; c.trailing_offset=1; c.invalidation_offset=1; c.magic=1;
+   string reason;
+   c.exit_policy=STRUCTURAL; c.profit_lock_percent=0.0;
+   Check(VGValidateConfig(c,reason),"Structural ignores inactive lock percent");
+   c.exit_policy=ADAPTIVE;
+   Check(!VGValidateConfig(c,reason),"Adaptive rejects zero lock percent");
+   c.profit_lock_percent=100.0;
+   Check(!VGValidateConfig(c,reason),"Adaptive rejects 100 percent lock");
+   c.profit_lock_percent=50.0;
+   Check(VGValidateConfig(c,reason),"Adaptive accepts interior lock percent");
+   VGBasketRecordV4 old;
+   ZeroMemory(old);
+   old.schema=4; old.phase=VG_ACTIVE; old.identity=123;
+   old.plan.direction=VG_BUY; old.plan.start=2; old.plan.depth=2;
+   old.plan.invalidation_index=0; old.plan.ladder.count=4;
+   for(int i=0;i<4;i++) old.plan.ladder.prices[i]=90.0+5.0*i;
+   old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
+   old.executed=1; old.deepest=1; old.reached=1; old.filled_mask=1; old.member_count=1;
+   old.ids[0]=1234; old.volumes[0]=0.01; old.levels[0]=1;
+   old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
+   old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
+   VGBasketRecord migrated;
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==5 && migrated.exit_policy==STRUCTURAL &&
+         migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
+         migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
+         migrated.sl_pending_stop==100.0 && !migrated.profit_active,
+         "Legacy state preserves identity, exposure, stop and pending modification");
+   old.schema=3;
+   Check(!VGMigrateBasketV4(old,migrated),"Unsupported legacy schema cannot migrate");
+   old.schema=4;
+   VGMigrateBasketV4(old,migrated);
+   migrated.exit_policy=ADAPTIVE; migrated.profit_active=true;
+   migrated.activation_ms=123456; migrated.activation_route=VG_ACT_STRUCTURE; migrated.profit_peak=50.0;
+   Check(VGValidateBasketRecord(migrated),"Adaptive durable phase retains activated stop and peak");
+   migrated.profit_active=false;
+   Check(!VGValidateBasketRecord(migrated),"Inconsistent adaptive state cannot resume accumulation");
   }
 
 void ResearchScenarios()
@@ -368,6 +414,210 @@ void ResearchScenarios()
          p.best_before_boundary==4.0,"SELL post-exit excursion mirrors BUY");
   }
 
+class CVGTestExitProjection : public CVGExitProjection
+  {
+public:
+   double origin,rate,charges;
+   virtual bool Net(const double price,double &net)
+     {
+      net=(double)direction*(price-origin)*rate-charges;
+      return VGValidNumber(net);
+     }
+  };
+
+void MonetaryExitScenarios()
+  {
+   CVGTestExitProjection p;
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=2.0;
+   VGExitMarket m;
+   m.quote=110.0; m.tick_size=0.25; m.stops=0.25; m.freeze=0.0; m.time_ms=1000;
+   VGExitState state;
+   ZeroMemory(state); state.reached=-1;
+   double stop;
+   Check(VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop) && MathAbs(stop-105.25)<1e-8,
+         "BUY full monetary target rounds toward protection");
+   p.direction=VG_SELL;
+   m.quote=90.0;
+   Check(VGExitMoneyStop(p,VG_SELL,m,105.0,state,49.0,false,stop) && MathAbs(stop-94.75)<1e-8,
+         "SELL full monetary target mirrors BUY");
+   p.direction=VG_BUY; m.quote=110.0; m.stops=6.0;
+   Check(!VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,false,stop),
+         "Initial full floor cannot silently degrade");
+   state.active=true; state.stop=102.0; state.peak=98.0;
+   Check(VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,true,stop) && MathAbs(stop-104.0)<1e-8,
+         "Active floor advances to best feasible partial tick");
+   state.stop=104.0;
+   Check(!VGExitMoneyStop(p,VG_BUY,m,95.0,state,49.0,true,stop),
+         "Infeasible improvement retains committed stop");
+   VGPlan plan;
+   ZeroMemory(plan); plan.direction=VG_BUY; plan.start=1; plan.depth=1;
+   plan.invalidation_index=0; plan.ladder.count=4;
+   plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0;
+   ZeroMemory(state); state.reached=-1;
+   m.stops=0.25;
+   VGExitDecision d;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,state,d);
+   Check(d.activated && d.next.active && d.next.peak==98.0 &&
+         MathAbs(d.next.stop-105.25)<1e-8 && !d.fallback,
+         "Shallow target activates full monetary protection at current peak");
+   m.stops=6.0;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,state,d);
+   Check(d.fallback && !d.next.active,"Reached profitable target falls back without initial stop");
+   VGAdaptiveExit(p,plan,1,1,2,1,false,50.0,m,state,d);
+   Check(d.fallback && !d.next.active,"Unknown costs retain shallow provisional TP");
+  }
+
+void HybridExitScenarios()
+  {
+   CVGTestExitProjection p;
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
+   VGPlan plan;
+   ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=3; plan.depth=3;
+   plan.invalidation_index=0; plan.ladder.count=6;
+   for(int i=0;i<6;i++) plan.ladder.prices[i]=90.0+5.0*i;
+   VGExitMarket m;
+   m.quote=110.0; m.tick_size=0.25; m.stops=8.0; m.freeze=0.0; m.time_ms=1000;
+   VGExitState prior;
+   ZeroMemory(prior); prior.reached=-1;
+   VGExitDecision d;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.activated && d.next.route==VG_ACT_STRUCTURE && d.next.stop==100.0 &&
+         d.next.peak==100.0 && !d.fallback,
+         "Valid structural BE wins over infeasible initial money and fallback");
+   prior=d.next;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==102.0 && d.next.peak==100.0,
+         "Already active basket advances partially without resetting peak");
+   prior=d.next; m.quote=120.0; m.stops=0.25;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop>=110.0 && d.next.peak==200.0,
+         "Hybrid protection advances at new favorable high");
+   prior=d.next; m.quote=115.0;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.next.stop>=prior.stop && d.next.peak==200.0 && !d.fallback,
+         "Retracement never loosens protection or repeats activation");
+   VGAdaptiveExit(p,plan,3,3,2,2,false,50.0,m,prior,d);
+   Check(d.next.stop==prior.stop && d.next.peak==prior.peak && !d.advanced,
+         "Unknown costs preserve committed protection and peak");
+   // A shallow basket with only one favorable real pivot can still
+   // advance monetarily beyond the outermost pivot, not invent extensions.
+   plan.start=4; plan.depth=1;
+   ZeroMemory(prior); prior.reached=-1; m.quote=120.0; m.stops=0.25;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
+   Check(d.activated && d.next.stop==110.0,"Shallow activation with a single favorable reference");
+   prior=d.next; m.quote=150.0;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==125.0 && d.next.peak==500.0,
+         "Monetary trailing continues beyond last real pivot");
+   // Feasibility changes without a new high-water mark.
+   prior=d.next; prior.stop=124.0; m.quote=150.0; m.stops=25.0;
+   VGAdaptiveExit(p,plan,1,1,2,1,true,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==125.0 && d.next.peak==500.0,
+         "Unchanged peak can permit a newly feasible full stop");
+   // SELL mirrored structural route and monetary advance.
+   p.direction=VG_SELL; plan.direction=VG_SELL; plan.start=2; plan.depth=3;
+   plan.invalidation_index=5;
+   ZeroMemory(prior); prior.reached=-1;
+   m.quote=90.0; m.stops=8.0;
+   VGAdaptiveExit(p,plan,3,3,2,2,true,50.0,m,prior,d);
+   Check(d.activated && d.next.route==VG_ACT_STRUCTURE && d.next.stop==100.0 && !d.fallback,
+         "SELL structural activation takes priority over infeasible monetary floor");
+  }
+
+void ShadowExitScenarios()
+  {
+   CVGTestExitProjection p;
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
+   VGPlan plan; ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=1; plan.depth=1; plan.invalidation_index=0;
+   plan.ladder.count=4; plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0;
+   VGExitMarket m; m.quote=110.0; m.tick_size=0.25; m.stops=0.25; m.freeze=0.0; m.time_ms=1000;
+   VGShadowPolicy original,adaptive,loose;
+   VGShadowInit(original,-1); VGShadowInit(adaptive,-1); VGShadowInit(loose,-1);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,0,1000,10000,m,original);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,1,1000,10000,m,loose);
+   Check(original.status==VG_SHADOW_EXIT && original.net==100.0 && original.reason==VG_SHADOW_TP &&
+         adaptive.status==VG_SHADOW_OPEN && adaptive.protection.stop==105.0,
+         "Conditional original exits while adaptive keeps independent exposure");
+   m.quote=104.0; m.time_ms=2000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,1,1000,10000,m,loose);
+   Check(adaptive.status==VG_SHADOW_EXIT && adaptive.reason==VG_SHADOW_STOP && adaptive.net==40.0 &&
+         loose.status==VG_SHADOW_OPEN && original.net==100.0,
+         "Shadow gap uses observed quote and independent policies");
+   m.quote=120.0; m.time_ms=11001;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,1,1000,10000,m,loose);
+   Check(loose.status==VG_SHADOW_CENSORED && loose.reason==VG_SHADOW_HORIZON &&
+         loose.last==2000 && loose.net==40.0,"Beyond-horizon prices cannot alter last observed mark");
+   Check(VGShadowHorizon(PERIOD_H1)==7200000 && VGShadowHorizon(PERIOD_H4)==28800000 &&
+         VGShadowHorizon(PERIOD_D1)==86400000,"Shadow horizon scales with frozen pivot period and cap");
+   Check(VGShadowRollover(86399000,86400000) && !VGShadowRollover(1000,2000),
+         "Broker date boundary flags possible unmodeled rollover");
+   p.direction=VG_SELL; plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=3;
+   plan.ladder.prices[0]=80.0; plan.ladder.prices[1]=90.0; plan.ladder.prices[2]=100.0; plan.ladder.prices[3]=105.0;
+   VGShadowInit(adaptive,-1);
+   m.quote=90.0; m.time_ms=1000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   m.quote=96.0; m.time_ms=2000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   Check(adaptive.status==VG_SHADOW_EXIT && adaptive.net==40.0 && adaptive.reason==VG_SHADOW_STOP,
+         "SELL shadow uses the supplied executable Ask path");
+   VGShadowInit(adaptive,-1);
+   m.quote=90.0; m.time_ms=1000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,1000,m,adaptive);
+   m.quote=96.0; m.time_ms=2000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,1000,m,adaptive);
+   Check(adaptive.status==VG_SHADOW_EXIT && adaptive.last==2000 && adaptive.net==40.0,
+         "Observed exit exactly at horizon precedes censoring");
+   VGShadowInit(adaptive,-1);
+   p.rate=EMPTY_VALUE; m.quote=90.0; m.time_ms=1000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   Check(adaptive.status==VG_SHADOW_CENSORED && adaptive.reason==VG_SHADOW_PROJECTION &&
+         !adaptive.observed,"Unavailable shadow projection cannot invent an exit");
+  }
+
+void ExecutionScenarios()
+  {
+   VGExposure legs[3];
+   for(int i=0;i<3;i++) { ZeroMemory(legs[i]); legs[i].ticket=(ulong)(10+i); }
+   legs[0].identifier=30; legs[0].volume=0.01; legs[0].stop=95.0;
+   legs[1].identifier=20; legs[1].volume=0.03; legs[1].stop=95.0;
+   legs[2].identifier=10; legs[2].volume=0.03; legs[2].stop=105.0;
+   Check(VGExecutionMember(legs,3,false,VG_BUY,0.0,0.0)==2,
+         "Close largest exposure first, stable identity breaks ties");
+   Check(VGExecutionMember(legs,3,true,VG_BUY,105.0,0.001)==1,
+         "Synchronize largest unprotected BUY exposure first");
+   legs[2].stop=95.0; legs[1].stop=106.0; legs[0].stop=94.0;
+   Check(VGExecutionMember(legs,3,true,VG_SELL,95.0,0.001)==1,
+         "SELL synchronization skips equally or better protected members");
+   legs[1].stop=95.0;
+   Check(VGExecutionMember(legs,3,true,VG_SELL,95.0,0.001)==-1,
+         "Already protected members require no additional modification");
+   Check(VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,true,false,0.07,0.04),
+         "Resolved close and decreased exposure permit immediate next member");
+   Check(!VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,true,false,0.07,0.07) &&
+         !VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,false,false,0.07,0.04),
+         "DONE without reconciled progress does not permit another close");
+   Check(!VGExecutionCloseProgress(true,TRADE_RETCODE_DONE,true,true,0.07,0.04) &&
+         !VGExecutionCloseProgress(true,TRADE_RETCODE_DONE_PARTIAL,true,false,0.07,0.05),
+         "Pending or partial close stops the current burst");
+   Check(!VGExecutionCloseProgress(false,TRADE_RETCODE_TIMEOUT,true,false,0.07,0.04) &&
+         !VGExecutionCloseProgress(true,TRADE_RETCODE_TOO_MANY_REQUESTS,true,false,0.07,0.04),
+         "Unknown or rejected close stops the current burst");
+   Check(VGExecutionSLProgress(true,TRADE_RETCODE_DONE,true) &&
+         VGExecutionSLProgress(true,TRADE_RETCODE_NO_CHANGES,true),
+         "Actual server readback authorizes next SL modification");
+   Check(!VGExecutionSLProgress(true,TRADE_RETCODE_DONE,false) &&
+         !VGExecutionSLProgress(true,TRADE_RETCODE_NO_CHANGES,false) &&
+         !VGExecutionSLProgress(false,TRADE_RETCODE_TIMEOUT,true) &&
+         !VGExecutionSLProgress(true,TRADE_RETCODE_INVALID_STOPS,true),
+         "Unconfirmed or rejected SL cannot advance the burst");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -379,6 +629,14 @@ int OnInit()
    PressureTrailingScenarios();
    RecoveryScenarios();
    DurableStateScenarios();
+   ExitPolicyStateScenarios();
+   MonetaryExitScenarios();
+   HybridExitScenarios();
+   ShadowExitScenarios();
+   ExecutionScenarios();
+   Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
+   Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
+         "Shortfall cannot invent missing protection or become negative");
    ResearchScenarios();
    PrintFormat("VWAP GRID NATIVE: %d/%d passed; failures=%d",
                g_checks-g_failures,g_checks,g_failures);

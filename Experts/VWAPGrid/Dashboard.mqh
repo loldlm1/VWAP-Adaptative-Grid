@@ -349,12 +349,18 @@ private:
       if(ChartSetInteger(0,property,value)) m_style_count++;
      }
 
+   int PanelHeight()
+     {
+      if(m_minimized) return 25;
+      return m_have_view && m_view_basket.exit_policy==ADAPTIVE ? 406 : 292;
+     }
+
    void Clamp()
      {
       const int w=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS);
       const int h=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS);
       m_x=(int)MathMax(0,MathMin(m_x,MathMax(0,w-350)));
-      m_y=(int)MathMax(0,MathMin(m_y,MathMax(0,h-(m_minimized ? 25 : 292))));
+      m_y=(int)MathMax(0,MathMin(m_y,MathMax(0,h-PanelHeight())));
      }
 
    void SavePreferences()
@@ -469,18 +475,22 @@ public:
         }
       const string estimate=(basket.cost_known ? " est. " : " provisional ");
       Horizontal("be",basket.be_valid ? basket.be : EMPTY_VALUE,"BE"+estimate+Money(basket.be_net),minute,VG_HIGHLIGHT,2,STYLE_SOLID);
-      Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,"TP"+estimate+Money(basket.tp_net),minute,VG_BUY_COLOR,3,STYLE_SOLID);
-      Horizontal("trail",basket.trail_valid ? basket.trail : EMPTY_VALUE,"TRAIL"+estimate+Money(basket.trail_net),minute,VG_ACCENT,3,STYLE_SOLID);
+      const bool adaptive=(basket.exit_policy==ADAPTIVE);
+      Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,
+                 (adaptive ? "ACTIVATION TARGET" : "TP")+estimate+Money(basket.tp_net),minute,VG_BUY_COLOR,3,STYLE_SOLID);
+      Horizontal("trail",basket.trail_valid ? basket.trail : EMPTY_VALUE,
+                 (adaptive ? "GROUP LOCK" : "TRAIL")+estimate+
+                 Money(adaptive ? basket.protection.group_net : basket.trail_net),minute,VG_ACCENT,3,STYLE_SOLID);
       Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,"INVALID"+estimate+Money(basket.invalidation_net),minute,VG_SELL_COLOR,3,STYLE_SOLID);
 
       Clamp();
-      Box("panel",m_x,m_y,350,m_minimized ? 25 : 292,VG_PANEL);
+      Box("panel",m_x,m_y,350,PanelHeight(),VG_PANEL);
       Box("header",m_x+1,m_y+1,320,23,VG_BACKGROUND,true);
-      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.1.0",VG_ACCENT,10);
+      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.2.0",VG_ACCENT,10);
       ToggleButton();
       if(m_minimized)
         {
-         for(int i=0;i<13;i++)
+         for(int i=0;i<18;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          DeleteKey("status"); DeleteKey("signal");
         }
@@ -496,12 +506,30 @@ public:
          Row(5,"Depth / fills",basket.active ? IntegerToString(basket.depth)+"/"+IntegerToString(basket.plan.depth)+"  |  "+IntegerToString(basket.executed) : "-");
          Row(6,"Exposure",DoubleToString(basket.volume,2)+" lots");
          Row(7,"Floating / net",basket.net_known ? Money(basket.floating)+" / "+Money(basket.net) : "n/a",basket.net_known && basket.net<0.0 ? VG_SELL_COLOR : VG_BUY_COLOR);
-         Row(8,"BE / TP",Price(basket.be)+" / "+Price(basket.tp));
+         Row(8,adaptive ? "BE / Activation" : "BE / TP",Price(basket.be)+" / "+Price(basket.tp));
          Row(9,"Stop / invalidation",Price(basket.trail)+" / "+Price(basket.invalidation));
          Row(10,"Plan loss / margin",basket.active ? DoubleToString(basket.planned_loss,2)+" / "+DoubleToString(basket.planned_margin,2) : "-");
          Row(11,"Costs",basket.cost_known ? "ESTIMATED" : "PROVISIONAL",basket.cost_known ? VG_INFO : VG_HIGHLIGHT);
-         Label("status",m_x+10,m_y+261,Short(basket.status,52),VG_ACCENT,9);
-         Label("signal",m_x+10,m_y+275,Short(signal_status,52),VG_MUTED,8);
+         if(adaptive)
+           {
+            const string phase=(basket.phase==VG_RECOVERY ? "RECOVERY REQUIRED" :
+                 (basket.phase==VG_CLOSING ? "CLOSING" : (basket.profit_active ? "PROTECTION" :
+                 (basket.active ? "ACCUMULATION" : "FLAT"))));
+            Row(12,"Exit policy","ADAPTIVE / "+DoubleToString(basket.profit_lock_percent,1)+"%",VG_INFO);
+            Row(13,"Phase",phase,basket.profit_active ? VG_HIGHLIGHT : VG_TEXT);
+            Row(14,"Profit peak / target",Money(basket.protection.peak)+" / "+Money(basket.protection.desired),VG_HIGHLIGHT);
+            Row(15,"Group lock est.",Money(basket.protection.group_net),VG_ACCENT);
+            Row(16,"Broker SL est.",Money(basket.protection.broker_net),VG_INFO);
+            Row(17,"Broker SL sync",basket.profit_active ?
+                IntegerToString(basket.protection.confirmed)+"/"+IntegerToString(basket.protection.members)+" confirmed" : "-",
+                basket.profit_active && basket.protection.confirmed<basket.protection.members ? VG_HIGHLIGHT : VG_TEXT);
+           }
+         else
+           for(int i=12;i<18;i++)
+             { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
+         const int extra=(adaptive ? 114 : 0);
+         Label("status",m_x+10,m_y+261+extra,Short(basket.status,52),VG_ACCENT,9);
+         Label("signal",m_x+10,m_y+275+extra,Short(signal_status,52),VG_MUTED,8);
         }
       if(m_dirty) { ChartRedraw(); m_dirty=false; }
      }

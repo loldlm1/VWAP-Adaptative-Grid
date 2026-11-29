@@ -29,3 +29,34 @@ Use only a dedicated hedging Demo account with a unique magic, low exposure and 
 ## Return evidence
 
 Exact commit, terminal/build, compiler errors/warnings for both EAs, cumulative runner summary, redacted tester report/journal and relevant visual screenshots. Keep private broker/account logs out of the public repo. Native test results are not a substitute for observed order/SL/exit/restart and parity behavior. Native RED/GREEN for new code and independent Standards/Spec reviewers are not available in chat; record actual review disposition before final merge. Unknown broker requests remain blocked if no positive history/position evidence resolves them. Historical corrections that do not change metadata/checkpoint may require restart; server-clock session alignment cannot prove exchange DST equivalence. RVOL remains optional and is not implemented as a gate. No optimization or profitability evidence is claimed.
+
+## v0.2.0 integrated candidate — single native QA checkpoint
+
+Story #11 / draft PR #19. The owner reported that both EAs compiled at the core checkpoint 26a145a and explicitly deferred the runner to this consolidated checkpoint. That statement is not compilation evidence for later revisions. Compile both existing EAs on the current integration branch. The cumulative native runner contains 112 expected checks (77 baseline + 35 additional); attach it once to a chart or execute it once in Strategy Tester. It submits no orders, and its scenarios execute in OnInit; this is not a multi-day strategy backtest. Capture the compiler output and actual `VWAP GRID NATIVE` summary. No successful result is assumed.
+
+### Exploratory smoke and comparison
+
+Use XAUUSD hedging Strategy Tester, Every tick based on real ticks, identical broker history, account settings, spread/cost model, deposit, leverage and the previous presets. Use sufficient prehistory for market regime. Repeat the original observed March 2–5, 2026 interval using identical tester date settings for baseline comparison. Confirm the actual first/last timestamps; the earlier five-day request contained only four sessions. First run both profiles with ADAPTIVE / 50, Research_Debug=true and Show_Visuals as desired (visual inspection at least once); upload the two private CSVs and tester reports. These are exploratory smoke runs, not winner selection. If no baskets activate, inspect WARMUP/crossings/preflight before changing inputs.
+
+| Profile | Macro / Pivot / Micro | Shadow horizon |
+| --- | --- | --- |
+| Scalper | H8 / H1 / M3 | 2 hours |
+| Intraday | D1 / H4 / M15 | 8 hours |
+
+Inspect ACTIVATION_ATTEMPT/PROFIT_ACTIVATED/FALLBACK, monotonic GROUP LOCK, no additions after activation, original invalidation, peak/desired/group/broker estimates and confirmed sync count, cost flags, SHADOW_START and all four policy outcomes/censoring, RUN_END and DEAL reconciliation. Verify dashboard drag/minimize, stale activation removal, original BE/invalidation and read-only behavior. Keep exports private.
+
+### Technical acceptance
+
+Run matched STRUCTURAL against v0.1.0 at c4837da using exact data/settings/build and compare complete order/deal sequence, directions, lots, prices, SL changes, exit reasons and outcomes. Inactive lock fraction invariance, debug off/on and visuals/chart timeframe parity require separate matching runs, not just equal ending balances. Check optimization suppresses research/rendering, representative runtime, and no unbounded requests. Record native compilation/runner evidence on the current SHA; if any assertion fails, return the named Journal failure. Verify real schema-4 binary fixture migration and schema-5 recovery, dedicated Demo restart/timeframe changes/ownership, partial/reject/unknown broker outcomes, cost and missing-ledger cases and stop behavior. Never use Real for development QA. An in-memory legacy struct test is not actual legacy file recovery. All baseline deferred checks remain open unless positively evidenced; the v0.1.0 experimental exception is not inherited.
+
+### Research protocol
+
+The eight full matched comparisons are four policies per profile: STRUCTURAL (canonical inactive 50), ADAPTIVE 25, ADAPTIVE 50, ADAPTIVE 75. Keep every other input and tester condition identical within each profile; avoid optimizing debug/visuals. Conditional Shadow outcomes help screen exit hypotheses but are not a replacement for full comparisons. See validation.md for a proposed chronological protocol requiring owner approval before candidate selection. No profitability claim or merge from this checkpoint alone.
+
+## T08 execution amendment checkpoint
+
+Owner reported successful compilation and passing runner at db4775e, and supplied two complete exploratory exports. Repeat both compilations and the single runner (122 expected checks) at the current source revision. Repeat the same ADAPTIVE 50 XAUUSD profiles and exact prior tester date/settings. Compare closed outcomes, reconciled member deals, activation-to-loss cases, fresh request times and trigger-to-last-deal intervals; use actual deal timestamps, not CSV outer timestamps for execution latency. Verify bursts terminate on rejection, ambiguous/partial outcome, no progress, lost ownership or missing history; test broker rate limits, restart with outstanding intent and exact STRUCTURAL and debug/visual parity. No new inputs or schema change. A native tester cannot establish all live broker timing behavior.
+
+## Current baseline (v0.2.0)
+
+Use `git switch main` followed by `git pull --ff-only origin main`. The accepted source is 90e2250; the closeout is documentation only. The owner reported both EAs compile and the cumulative runner passes (122 expected assertions), and supplied both matched T08 smoke exports. Exact compiler output and native summary were not supplied. Repeat the current runner once (not a multi-day backtest) when qualifying further changes. Full parity, recovery and broker checks above remain outstanding; see validation.md. Use Demo/Tester only for development. No selected profitable preset or production readiness.

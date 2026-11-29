@@ -37,3 +37,22 @@
 
 - **Basket net P/L:** Cumulative realized net P/L plus remaining floating net P/L, counting each charge once.
 - **CLOSING:** Basket state in which remaining owned exposure is being closed or closure is being reconciled; no new exposure is eligible until confirmed flat.
+
+## Adaptive exit research (v0.2.0 design)
+
+- **Exit policy:** The basket's chosen rules for taking profit and advancing exit protection; Structural retains the original policy and is the default; Adaptive is the experimental hybrid exit policy.
+- **Profit Activation Target:** A profitable structural price reference that can initiate profit protection instead of requiring immediate closure.
+- **Profit protection phase:** The irreversible part of a basket lifecycle devoted to protecting and exiting existing exposure, during which no additional positions may be opened.
+- **Profit high-water mark:** The greatest valid estimated net basket profit observed from the activation tick onward, distinct from whole-basket research MFE.
+- **Monetary profit floor:** A target amount equal to the phase high-water mark times the configured lock fraction; not a guaranteed realized profit.
+- **Hybrid exit trailing:** Selection of the more protective valid structural and monetary stop candidates without weakening existing protection. Distinct from hybrid protection, which describes broker-side and EA-managed enforcement.
+- **Shadow exit policy:** An observational alternative exit rule evaluated against a defined hypothetical exposure and observed market path, without submitting orders or modifying actual basket decisions.
+- **Shadow cohort:** Alternative exit policies initialized from the same actual exposure and market observation, with independent hypothetical exits and no simulated additions.
+- **Activation fallback exit:** A profitable full-basket exit at the activation opportunity when initial monetary protection cannot be established and the positive exit projection is valid.
+- **Committed group protection:** The latest accepted favorable-only group stop enforced by the EA, distinct from the desired monetary floor and the separately confirmed broker stop on each position.
+- **Feasible monetary advance:** A favorable improvement to the committed group stop within the currently executable broker constraints; after activation it may protect less than the desired monetary floor.
+- **Conditional structural comparator:** The original exit rules applied to the frozen exposure at a Shadow cohort's start; not a replay of the original entry and averaging sequence.
+- **Shadow horizon:** Maximum observed time for a hypothetical policy to exit before it is recorded as censored.
+- **Protection shortfall:** Positive difference between desired monetary floor and the estimated profit at committed protection, distinct from realized execution slippage.
+- **Profit giveback:** Difference between a policy's valid maximum observed net profit and its exit net profit estimate, or the corresponding observed realized outcome when measuring an actual basket.
+- **Broker protection estimate:** Projected aggregate net outcome based on actual confirmed individual broker SL prices; not equivalent to a simultaneous or guaranteed realized basket exit.

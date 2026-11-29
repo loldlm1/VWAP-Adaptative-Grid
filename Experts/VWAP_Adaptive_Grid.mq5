@@ -1,5 +1,5 @@
-#property version "0.010"
-#property description "VWAP Adaptive Grid v0.1.0 - integration candidate"
+#property version "0.020"
+#property description "VWAP Adaptive Grid v0.2.0 - integration candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
@@ -23,6 +23,8 @@ input double Max_Grid_Loss_Money=0.0;
 input ulong Magic_Number=26112801;
 input bool Show_Visuals=true;
 input bool Research_Debug=false;
+input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
+input double Profit_Lock_Percent=50.0;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -56,6 +58,8 @@ int OnInit()
    g_config.loss_cap=Max_Grid_Loss_Money;
    g_config.magic=Magic_Number;
    g_config.show_visuals=Show_Visuals;
+   g_config.exit_policy=Exit_Policy;
+   g_config.profit_lock_percent=Profit_Lock_Percent;
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
@@ -77,7 +81,7 @@ int OnInit()
    vg_research.Init(Research_Debug,_Symbol,g_config);
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                     (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
-   Print("VWAP Adaptive Grid v0.1.0 integration candidate; native QA pending.");
+   Print("VWAP Adaptive Grid v0.2.0 integration candidate; native QA pending.");
    return INIT_SUCCEEDED;
   }
 

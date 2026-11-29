@@ -3,7 +3,7 @@
 #include "BasketMath.mqh"
 
 enum VG_BASKET_PHASE { VG_FLAT=0, VG_OPENING=1, VG_ACTIVE=2, VG_CLOSING=3, VG_RECOVERY=4 };
-struct VGBasketRecord
+struct VGBasketRecordV4
   {
    int schema;
    VG_BASKET_PHASE phase;
@@ -43,8 +43,54 @@ struct VGBasketRecord
    double sl_pending_stop;
   };
 
+struct VGBasketRecord
+  {
+   int schema;
+   VG_BASKET_PHASE phase;
+   long identity;
+   VGPlan plan;
+   int executed;
+   int deepest;
+   int reached;
+   int member_count;
+   ulong ids[VG_MAX_MEMBERS];
+   double volumes[VG_MAX_MEMBERS];
+   int levels[VG_MAX_MEMBERS];
+   int filled_mask;
+   int fixed_tp_max,recovery_offset,trailing_offset;
+   ENUM_TIMEFRAMES macro_tf,pivot_tf,micro_tf;
+   bool regime_filter;
+   double loss_cap,base_lot;
+   double planned_loss,planned_margin,peak_volume,peak_equity,drawdown,lowest_margin,minimum_net,maximum_net;
+   int missed_mask,freeze_count;
+   bool metrics_started,net_metrics_started;
+   int pending_level;
+   ulong pending_order;
+   uint pending_retcode;
+   datetime pending_time;
+   ulong pending_deal;
+   ulong close_ticket;
+   ulong close_order;
+   double close_volume;
+   ulong close_identifier;
+   datetime close_time;
+   long close_tag;
+   uint close_retcode;
+   bool trailing_armed;
+   long trail_reached;
+   double trail_stop;
+   ulong sl_pending_ticket;
+   double sl_pending_stop;
+   VG_EXIT_POLICY exit_policy;
+   double profit_lock_percent;
+   bool profit_active;
+   VG_ACTIVATION_ROUTE activation_route;
+   long activation_ms;
+   double profit_peak;
+  };
+
 // Validate the durable record before it is allowed to control positions.
-bool VGValidateBasketRecord(const VGBasketRecord &stored)
+bool VGValidateBasketRecordV4(const VGBasketRecordV4 &stored)
   {
       if(stored.schema!=4 || stored.phase<VG_FLAT ||
          stored.phase>VG_RECOVERY || stored.member_count<0 || stored.member_count>VG_MAX_MEMBERS)
@@ -104,6 +150,140 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
       if(stored.trailing_armed &&
          (int)stored.plan.direction*(stored.trail_stop-VGInvalidation(stored.plan))<0.0) return false;
       return true;
+  }
+
+bool VGValidateBasketRecord(const VGBasketRecord &stored)
+  {
+      if(stored.schema!=5 || stored.phase<VG_FLAT ||
+         stored.phase>VG_RECOVERY || stored.member_count<0 || stored.member_count>VG_MAX_MEMBERS)
+         return false;
+      if(stored.exit_policy!=STRUCTURAL && stored.exit_policy!=ADAPTIVE) return false;
+      if(stored.exit_policy==ADAPTIVE && (!VGValidNumber(stored.profit_lock_percent) ||
+         stored.profit_lock_percent<=0.0 || stored.profit_lock_percent>=100.0)) return false;
+      if(stored.profit_active && (stored.exit_policy!=ADAPTIVE || !stored.trailing_armed ||
+         stored.activation_ms<=0 || !VGValidNumber(stored.profit_peak) || stored.profit_peak<0.0 ||
+         (stored.activation_route!=VG_ACT_MONEY && stored.activation_route!=VG_ACT_STRUCTURE) ||
+         stored.phase==VG_FLAT || stored.pending_level!=0)) return false;
+      if(!stored.profit_active && (stored.activation_route!=VG_ACT_NONE || stored.activation_ms!=0)) return false;
+      if(stored.exit_policy==ADAPTIVE && stored.trailing_armed!=stored.profit_active) return false;
+      if(stored.phase!=VG_FLAT &&
+         (stored.plan.ladder.count<2 || stored.plan.ladder.count>VG_MAX_PIVOTS ||
+          stored.plan.depth<1 || stored.plan.depth>VG_MAX_PIVOTS ||
+          stored.plan.invalidation_index<0 || stored.plan.invalidation_index>=stored.plan.ladder.count ||
+          stored.plan.start<0 || stored.plan.start>=stored.plan.ladder.count ||
+          stored.executed<0 || stored.deepest<0 || stored.deepest>stored.plan.depth ||
+          stored.reached<0 || stored.reached>stored.plan.depth ||
+          stored.pending_level<0 || stored.pending_level>stored.plan.depth ||
+          stored.fixed_tp_max<0 || stored.recovery_offset<1 || stored.trailing_offset<1 ||
+          !VGValidNumber(stored.loss_cap) || stored.loss_cap<0.0 ||
+          !VGValidNumber(stored.base_lot) || stored.base_lot<=0.0 ||
+          stored.trail_reached< -1 || (stored.trailing_armed &&
+          (!VGValidNumber(stored.trail_stop) || stored.trail_stop==0.0)) ||
+          (stored.plan.direction!=VG_BUY && stored.plan.direction!=VG_SELL)))
+         return false;
+      if(stored.phase!=VG_FLAT)
+        {
+         if(stored.identity<=0 || stored.plan.depth>stored.plan.ladder.count ||
+            stored.executed>stored.deepest || stored.reached<stored.deepest ||
+            VGLevelIndex(stored.plan,stored.plan.depth)<0 ||
+            VGLevelIndex(stored.plan,stored.plan.depth)>=stored.plan.ladder.count ||
+            (int)stored.plan.direction*(VGLevelIndex(stored.plan,stored.plan.depth)-stored.plan.invalidation_index)<=0)
+            return false;
+         for(int i=0;i<stored.plan.ladder.count;i++)
+            if(!VGValidNumber(stored.plan.ladder.prices[i]) ||
+               (i>0 && stored.plan.ladder.prices[i]<=stored.plan.ladder.prices[i-1])) return false;
+         int mask=0,deepest=0;
+         for(int i=0;i<stored.member_count;i++)
+           {
+            if(stored.ids[i]==0 || stored.levels[i]<1 || stored.levels[i]>stored.plan.depth ||
+               !VGValidNumber(stored.volumes[i]) || stored.volumes[i]<0.0) return false;
+            for(int j=0;j<i;j++) if(stored.ids[i]==stored.ids[j]) return false;
+            mask|=1<<(stored.levels[i]-1);
+            deepest=(int)MathMax(deepest,stored.levels[i]);
+           }
+         if(mask!=stored.filled_mask || deepest!=stored.deepest ||
+            VGCountLevels(mask)!=stored.executed) return false;
+        }
+      if(stored.phase==VG_FLAT)
+         return stored.member_count==0 && stored.pending_level==0 &&
+                stored.close_ticket==0 && stored.filled_mask==0;
+      if(stored.pending_level>0 && (stored.pending_time<=0 || stored.pending_level<stored.deepest)) return false;
+      if(stored.close_ticket!=0 &&
+         (stored.close_identifier==0 || stored.close_time<=0 ||
+          !VGValidNumber(stored.close_volume) || stored.close_volume<=0.0)) return false;
+      if(stored.close_ticket!=0)
+        {
+         bool known=false;
+         for(int i=0;i<stored.member_count;i++)
+            if(stored.ids[i]==stored.close_identifier) known=true;
+         if(!known) return false;
+        }
+      if(stored.trailing_armed &&
+         (int)stored.plan.direction*(stored.trail_stop-VGInvalidation(stored.plan))<0.0) return false;
+      return true;
+  }
+
+// Preserve the exact legacy layout; copy fields explicitly, not by assuming padding.
+bool VGMigrateBasketV4(const VGBasketRecordV4 &old,VGBasketRecord &out)
+  {
+   if(!VGValidateBasketRecordV4(old)) return false;
+   ZeroMemory(out);
+   out.schema=5;
+   out.phase=old.phase;
+   out.identity=old.identity;
+   out.plan=old.plan;
+   out.executed=old.executed;
+   out.deepest=old.deepest;
+   out.reached=old.reached;
+   out.member_count=old.member_count;
+   out.filled_mask=old.filled_mask;
+   out.fixed_tp_max=old.fixed_tp_max;
+   out.recovery_offset=old.recovery_offset;
+   out.trailing_offset=old.trailing_offset;
+   out.macro_tf=old.macro_tf;
+   out.pivot_tf=old.pivot_tf;
+   out.micro_tf=old.micro_tf;
+   out.regime_filter=old.regime_filter;
+   out.loss_cap=old.loss_cap;
+   out.base_lot=old.base_lot;
+   out.planned_loss=old.planned_loss;
+   out.planned_margin=old.planned_margin;
+   out.peak_volume=old.peak_volume;
+   out.peak_equity=old.peak_equity;
+   out.drawdown=old.drawdown;
+   out.lowest_margin=old.lowest_margin;
+   out.minimum_net=old.minimum_net;
+   out.maximum_net=old.maximum_net;
+   out.missed_mask=old.missed_mask;
+   out.freeze_count=old.freeze_count;
+   out.metrics_started=old.metrics_started;
+   out.net_metrics_started=old.net_metrics_started;
+   out.pending_level=old.pending_level;
+   out.pending_order=old.pending_order;
+   out.pending_retcode=old.pending_retcode;
+   out.pending_time=old.pending_time;
+   out.pending_deal=old.pending_deal;
+   out.close_ticket=old.close_ticket;
+   out.close_order=old.close_order;
+   out.close_volume=old.close_volume;
+   out.close_identifier=old.close_identifier;
+   out.close_time=old.close_time;
+   out.close_tag=old.close_tag;
+   out.close_retcode=old.close_retcode;
+   out.trailing_armed=old.trailing_armed;
+   out.trail_reached=old.trail_reached;
+   out.trail_stop=old.trail_stop;
+   out.sl_pending_ticket=old.sl_pending_ticket;
+   out.sl_pending_stop=old.sl_pending_stop;
+   for(int i=0;i<VG_MAX_MEMBERS;i++)
+     {
+      out.ids[i]=old.ids[i];
+      out.volumes[i]=old.volumes[i];
+      out.levels[i]=old.levels[i];
+     }
+   out.exit_policy=STRUCTURAL;
+   out.profit_lock_percent=50.0;
+   return VGValidateBasketRecord(out);
   }
 
 // Only terminal order evidence, or proof that the exact owned position is
