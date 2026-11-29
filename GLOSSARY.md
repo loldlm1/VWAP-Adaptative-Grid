@@ -34,3 +34,6 @@
 - **Fresh crossing:** A new executable quote touch or traversal of a pivot between valid consecutive ticks, not a previously consumed or stale signal.
 - **Provisional cost estimate:** Basket cost projection that explicitly omits unknown charges until relevant observations become available; not a verified net BE.
 - **Monetary loss cap:** Optional account-currency threshold for preventive basket planning and reactive closure of that basket.
+
+- **Basket net P/L:** Cumulative realized net P/L plus remaining floating net P/L, counting each charge once.
+- **CLOSING:** Basket state in which remaining owned exposure is being closed or closure is being reconciled; no new exposure is eligible until confirmed flat.
