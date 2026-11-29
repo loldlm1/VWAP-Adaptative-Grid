@@ -1,7 +1,7 @@
 # Glossary
 
-- **Macro VWAP:** Volume-weighted directional reference, calculated from M1 observations and reset at D1 by default. Above favors buys; below favors sells.
-- **Micro VWAP:** Intrahour volume-weighted reference with weighted standard-deviation bands, calculated from M1 observations, reset at H1 by default, and sampled at M3 for market regime statistics.
+- **Macro VWAP:** Volume-weighted directional reference, calculated from closed M1 observations and reset at D1 by default. Above favors buys; below favors sells.
+- **Micro VWAP:** Intrahour volume-weighted reference with weighted standard-deviation bands, calculated from closed M1 observations, reset at Pivot_Timeframe (H1 default), and sampled at closed M3 bars for market regime statistics.
 - **Pivot ladder:** Ordered, distinct, tradable prices computed from the previous completed pivot-timeframe candle; Camarilla, Fibonacci or Classic.
 - **Frozen ladder:** Immutable snapshot of the ladder at basket initiation, including reserved invalidation price.
 - **Basket (Grid):** One directional collection of EA-owned positions with a shared lifecycle, exposure limit, invalidation and exit policy.
@@ -17,7 +17,10 @@
 - **Pressure trailing:** Favorable-only ratcheting of basket protection using frozen pivot prices after a valid net BE protection level is available.
 - **Invalidation:** Reserved adverse boundary where the basket exits with losses if still open; never an entry.
 - **KER:** Kaufman Efficiency Ratio, absolute net price displacement divided by sum of absolute changes. Adverse KER retains only displacement against the intended basket direction.
-- **BandWidth (BW):** Relative width of micro VWAP standard-deviation bands.
+- **BandWidth (BW):** Relative width of the unscaled one-standard-deviation Micro VWAP envelope, independent of the entry band multiplier.
+- **BandWidth expansion:** Difference between consecutive completed micro-bar BandWidth values within one VWAP anchor.
+- **Warmup:** Insufficient valid history or synchronized required market data for new exposure; existing exits and protection remain active.
+- **Extended trailing reference:** Exit-only price step beyond the outer favorable pivot, spaced by the last real favorable pivot interval.
 - **RVOL:** Relative activity vs historical comparable time-of-day bars; optional diagnostic, not a mandatory entry gate.
 - **Walk-forward:** Chronological in-sample selection and subsequent out-of-sample evaluation without look-ahead.
 
