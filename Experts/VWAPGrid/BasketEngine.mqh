@@ -38,6 +38,7 @@ private:
    bool m_research_previous;
    double m_research_quote;
    long m_research_id;
+   long m_shadow_seen;
 
    ulong Hash(const string value)
      {
@@ -72,7 +73,7 @@ private:
       m_net_known=true;
       m_add_baseline=false;
       m_was_frozen=false;
-      m_research_exit=""; m_research_previous=false; m_research_id=0;
+      m_research_exit=""; m_research_previous=false; m_research_id=0; m_shadow_seen=0;
      }
 
    bool Save()
@@ -858,6 +859,45 @@ private:
          SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE)*0.1,out);
      }
 
+   void ResearchShadow(const MqlTick &tick,const double quote)
+     {
+      if(!vg_research.Enabled() || m_record.identity<=0 || m_shadow_seen==m_record.identity ||
+         m_record.phase!=VG_ACTIVE || m_live_count<=0 || m_record.deepest<1) return;
+      if(m_record.trailing_armed)
+        {
+         m_shadow_seen=m_record.identity;
+         vg_research.ShadowUnavailable(m_record.identity,"already_protected_at_observation");
+         return;
+        }
+      CVGExitProjection p; ExitProjection(p);
+      VGExitMarket m; ExitMarket(tick,quote,m);
+      const bool reconciled=m_reconciled && !m_dirty && m_record.pending_level==0 && !OwnOrders();
+      if(!reconciled)
+        {
+         // The profitable reference is unknowable on a dirty ledger. Mark
+         // an observed favorable real-reference opportunity as unsupported.
+         const int index=VGLevelIndex(m_record.plan,m_record.deepest)+(int)m_record.plan.direction;
+         if(index>=0 && index<m_record.plan.ladder.count &&
+            (double)m_record.plan.direction*(quote-m_record.plan.ladder.prices[index])>=0.0)
+           {
+            m_shadow_seen=m_record.identity;
+            vg_research.ShadowUnavailable(m_record.identity,"unreconciled_activation_opportunity");
+           }
+         return;
+        }
+      VGExitState prior; ZeroMemory(prior); prior.reached=m_record.trail_reached;
+      VGExitDecision probe;
+      VGAdaptiveExit(p,m_record.plan,m_record.deepest,m_record.executed,m_record.fixed_tp_max,
+                     m_record.trailing_offset,m_cost_known,50.0,m,prior,probe);
+      if(!probe.attempt) return;
+      m_shadow_seen=m_record.identity;
+      if(!VGValidNumber(probe.current_net))
+        { vg_research.ShadowUnavailable(m_record.identity,"projection"); return; }
+      vg_research.ShadowStart(m_record.identity,m_record.plan,m_record.deepest,m_record.executed,
+         m_record.fixed_tp_max,m_record.trailing_offset,m_record.pivot_tf,m_record.trail_reached,
+         m_record.loss_cap,m_cost_known,p,tick);
+     }
+
    void ManageAdaptive(const MqlTick &tick,const double quote)
      {
       if(m_live_count<=0 || !m_reconciled || m_dirty || !m_net_known) return;
@@ -1205,6 +1245,7 @@ public:
       if(m_live_count>0 && m_record.trailing_armed &&
          (m_record.plan.direction==VG_BUY ? quote<=m_record.trail_stop : quote>=m_record.trail_stop))
         { Closing("trailing stop"); SendClose(tick); return false; }
+      if(vg_research.Enabled()) ResearchShadow(tick,quote);
       if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || !m_reconciled || OwnOrders())
         { m_add_baseline=false; return false; }
       if(m_record.exit_policy==ADAPTIVE)

@@ -1,6 +1,6 @@
 #ifndef VWAP_GRID_RESEARCH_MQH
 #define VWAP_GRID_RESEARCH_MQH
-#include "ExitPolicy.mqh"
+#include "Shadow.mqh"
 
 string VGRNum(const double value)
   { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
@@ -68,6 +68,8 @@ private:
    long m_seq,m_time;
    double m_bid,m_ask;
    VGRPost m_post[];
+   VGShadowCohort m_shadows[];
+   long m_shadow_attempt;
    long m_active;
    VGRExcursion m_exc;
    double m_last_volume;
@@ -87,6 +89,51 @@ private:
          FileClose(m_file); m_file=INVALID_HANDLE;
          Print("VG RESEARCH: write failed; telemetry disabled, trading unchanged");
         }
+     }
+
+   string ShadowName(const int policy)
+     { return policy==0 ? "STRUCTURAL" : "ADAPTIVE_"+IntegerToString((int)VGShadowPercent(policy)); }
+
+   void ShadowResult(const VGShadowCohort &c,const int policy)
+     {
+      const VGShadowPolicy s=c.policies[policy];
+      const bool exited=s.status==VG_SHADOW_EXIT;
+      const double capture=(exited && s.observed && s.peak>0.0 ? s.net/s.peak : EMPTY_VALUE);
+      Event(exited ? "SHADOW_RESULT" : "SHADOW_CENSORED",c.id,0,
+         StringFormat("policy=%s;start_ms=%I64d;horizon_ms=%I64d;last_ms=%I64d;holding_ms=%I64d;reason=%s;quote=%s;net_est=%s;mark_est=%s;peak=%s;giveback=%s;capture=%s;shortfall=%s;max_shortfall=%s;rollover=%d;cost_known=%d;stop=%s",
+         ShadowName(policy),c.start,c.horizon,s.last,s.observed ? s.last-c.start : 0,
+         EnumToString(s.reason),VGRNum(s.quote),VGRNum(exited ? s.net : EMPTY_VALUE),
+         VGRNum(!exited && s.observed ? s.net : EMPTY_VALUE),VGRNum(s.peak),
+         VGRNum(exited && s.observed ? s.peak-s.net : EMPTY_VALUE),VGRNum(capture),
+         VGRNum(s.shortfall),VGRNum(s.max_shortfall),(int)s.rollover,(int)c.costs_known,
+         VGRNum(s.protection.active ? s.protection.stop : EMPTY_VALUE)));
+     }
+
+   bool ShadowAdvance(VGShadowCohort &c,const MqlTick &tick)
+     {
+      CVGExitProjection projection;
+      projection.symbol=m_symbol; projection.direction=c.plan.direction;
+      projection.ledger=c.ledger; projection.cost=c.cost; projection.count=c.count;
+      for(int j=0;j<c.count;j++) projection.legs[j]=c.legs[j];
+      VGExitMarket m;
+      m.quote=(c.plan.direction==VG_BUY ? tick.bid : tick.ask);
+      m.tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+      const double point=SymbolInfoDouble(m_symbol,SYMBOL_POINT);
+      m.stops=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_STOPS_LEVEL);
+      m.freeze=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_FREEZE_LEVEL);
+      m.time_ms=tick.time_msc;
+      bool done=true;
+      for(int k=0;k<VG_SHADOW_POLICIES;k++)
+        {
+         if(c.policies[k].status==VG_SHADOW_OPEN)
+           {
+            VGShadowStep(projection,c.plan,c.deepest,c.executed,c.fixed_max,c.trailing_offset,
+                         c.loss_cap,c.costs_known,k,c.start,c.horizon,m,c.policies[k]);
+            if(c.policies[k].status!=VG_SHADOW_OPEN) ShadowResult(c,k);
+           }
+         if(c.policies[k].status==VG_SHADOW_OPEN) done=false;
+        }
+      return done;
      }
 
    void PostResult(const VGRPost &p,const bool complete)
@@ -131,6 +178,7 @@ public:
       m_protection_id=0; m_peak_sample=0; m_block_key=""; m_sync_key=""; m_attempt_key="";
       ZeroMemory(m_exc);
       ArrayResize(m_post,0);
+      ArrayResize(m_shadows,0); m_shadow_attempt=0;
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
       Event("RUN",0,0,StringFormat("schema=2;version=0.2.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s",
                   symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
@@ -157,6 +205,51 @@ public:
                             m_seq,m_time,id,VGRField(kind),level,VGRNum(m_bid),
                             VGRNum(m_ask),VGRField(detail));
       if(StringLen(m_buffer)>=32768) Flush();
+     }
+
+   void ShadowUnavailable(const long id,const string reason)
+     {
+      if(!Enabled() || id<=0 || m_shadow_attempt==id) return;
+      m_shadow_attempt=id;
+      for(int k=0;k<VG_SHADOW_POLICIES;k++)
+         Event("SHADOW_CENSORED",id,0,"policy="+ShadowName(k)+";reason="+reason+
+               ";start_ms="+IntegerToString(m_time)+";net_est=NA;mark_est=NA");
+     }
+
+   void ShadowStart(const long id,const VGPlan &plan,const int deepest,const int executed,
+                    const int fixed_max,const int trailing_offset,const ENUM_TIMEFRAMES pivot_tf,
+                    const long reached,const double loss_cap,const bool costs_known,
+                    CVGExitProjection &projection,const MqlTick &tick)
+     {
+      if(!Enabled() || id<=0 || m_shadow_attempt==id) return;
+      const long horizon=VGShadowHorizon(pivot_tf);
+      if(horizon<=0 || projection.count<1 || projection.count>VG_MAX_MEMBERS)
+        { ShadowUnavailable(id,"unsupported_snapshot"); return; }
+      const int n=ArraySize(m_shadows);
+      if(n>=VG_SHADOW_LIMIT || ArrayResize(m_shadows,n+1,16)!=n+1)
+        { ShadowUnavailable(id,"capacity"); return; }
+      m_shadow_attempt=id;
+      VGShadowCohort c;
+      ZeroMemory(c);
+      c.id=id; c.start=tick.time_msc; c.horizon=horizon; c.plan=plan;
+      c.deepest=deepest; c.executed=executed; c.fixed_max=fixed_max;
+      c.trailing_offset=trailing_offset; c.loss_cap=loss_cap;
+      c.count=projection.count; c.ledger=projection.ledger; c.cost=projection.cost; c.costs_known=costs_known;
+      string legs="",ladder="";
+      for(int i=0;i<c.count;i++)
+        {
+         c.legs[i]=projection.legs[i];
+         // No raw position/order identifiers in hypothetical state or export.
+         c.legs[i].ticket=0; c.legs[i].identifier=0;
+         legs+=(i==0 ? "" : "|")+VGRNum(c.legs[i].price)+":"+VGRNum(c.legs[i].volume)+":"+VGRNum(c.legs[i].swap);
+        }
+      for(int i=0;i<plan.ladder.count;i++) ladder+=(i==0 ? "" : "|")+VGRNum(plan.ladder.prices[i]);
+      for(int k=0;k<VG_SHADOW_POLICIES;k++) VGShadowInit(c.policies[k],reached);
+      Event("SHADOW_START",id,0,StringFormat("start_ms=%I64d;horizon_ms=%I64d;direction=%d;deepest=%d;executed=%d;fixed_max=%d;trailing_offset=%d;reached=%I64d;invalidation=%s;loss_cap=%s;ledger=%s;cost_per_lot=%s;cost_known=%d;legs=%s;ladder=%s;policies=STRUCTURAL|ADAPTIVE_25|ADAPTIVE_50|ADAPTIVE_75",
+         c.start,c.horizon,(int)plan.direction,deepest,executed,fixed_max,trailing_offset,reached,
+         VGRNum(VGInvalidation(plan)),VGRNum(loss_cap),VGRNum(c.ledger),VGRNum(c.cost),(int)costs_known,legs,ladder));
+      if(ShadowAdvance(c,tick)) ArrayResize(m_shadows,n);
+      else m_shadows[n]=c;
      }
 
    void Protection(const long id,const VGExitDecision &d,const VGExitState &prior,
@@ -198,6 +291,15 @@ public:
      {
       if(!Enabled()) return;
       m_time=tick.time_msc; m_bid=tick.bid; m_ask=tick.ask;
+      for(int i=ArraySize(m_shadows)-1;i>=0;i--)
+        {
+         if(ShadowAdvance(m_shadows[i],tick))
+           {
+            const int last=ArraySize(m_shadows)-1;
+            if(i!=last) m_shadows[i]=m_shadows[last];
+            ArrayResize(m_shadows,last);
+           }
+        }
       for(int i=ArraySize(m_post)-1;i>=0;i--)
         {
          VGRPost p=m_post[i];
@@ -270,6 +372,15 @@ public:
       if(m_started) Event("BASKET_CENSORED",m_active,0,
          "reason=run_end;mfe="+VGRNum(m_exc.valid ? MathMax(0.0,m_exc.maximum) : EMPTY_VALUE)+
          ";mae="+VGRNum(m_exc.valid ? MathMax(0.0,-m_exc.minimum) : EMPTY_VALUE));
+      for(int i=0;i<ArraySize(m_shadows);i++)
+         for(int k=0;k<VG_SHADOW_POLICIES;k++)
+            if(m_shadows[i].policies[k].status==VG_SHADOW_OPEN)
+              {
+               m_shadows[i].policies[k].status=VG_SHADOW_CENSORED;
+               m_shadows[i].policies[k].reason=VG_SHADOW_END;
+               ShadowResult(m_shadows[i],k);
+              }
+      ArrayResize(m_shadows,0);
       for(int i=0;i<ArraySize(m_post);i++) PostResult(m_post[i],false);
       Event("RUN_END",0,0,"complete=1");
       Flush();

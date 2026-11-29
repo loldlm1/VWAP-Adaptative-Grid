@@ -525,6 +525,48 @@ void HybridExitScenarios()
          "SELL structural activation takes priority over infeasible monetary floor");
   }
 
+void ShadowExitScenarios()
+  {
+   CVGTestExitProjection p;
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
+   VGPlan plan; ZeroMemory(plan);
+   plan.direction=VG_BUY; plan.start=1; plan.depth=1; plan.invalidation_index=0;
+   plan.ladder.count=4; plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0;
+   VGExitMarket m; m.quote=110.0; m.tick_size=0.25; m.stops=0.25; m.freeze=0.0; m.time_ms=1000;
+   VGShadowPolicy original,adaptive,loose;
+   VGShadowInit(original,-1); VGShadowInit(adaptive,-1); VGShadowInit(loose,-1);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,0,1000,10000,m,original);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,1,1000,10000,m,loose);
+   Check(original.status==VG_SHADOW_EXIT && original.net==100.0 && original.reason==VG_SHADOW_TP &&
+         adaptive.status==VG_SHADOW_OPEN && adaptive.protection.stop==105.0,
+         "Conditional original exits while adaptive keeps independent exposure");
+   m.quote=104.0; m.time_ms=2000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,1,1000,10000,m,loose);
+   Check(adaptive.status==VG_SHADOW_EXIT && adaptive.reason==VG_SHADOW_STOP && adaptive.net==40.0 &&
+         loose.status==VG_SHADOW_OPEN && original.net==100.0,
+         "Shadow gap uses observed quote and independent policies");
+   m.quote=120.0; m.time_ms=11001;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,1,1000,10000,m,loose);
+   Check(loose.status==VG_SHADOW_CENSORED && loose.reason==VG_SHADOW_HORIZON &&
+         loose.last==2000 && loose.net==40.0,"Beyond-horizon prices cannot alter last observed mark");
+   Check(VGShadowHorizon(PERIOD_H1)==7200000 && VGShadowHorizon(PERIOD_H4)==28800000 &&
+         VGShadowHorizon(PERIOD_D1)==86400000,"Shadow horizon scales with frozen pivot period and cap");
+   Check(VGShadowRollover(86399000,86400000) && !VGShadowRollover(1000,2000),
+         "Broker date boundary flags possible unmodeled rollover");
+   p.direction=VG_SELL; plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=3;
+   plan.ladder.prices[0]=80.0; plan.ladder.prices[1]=90.0; plan.ladder.prices[2]=100.0; plan.ladder.prices[3]=105.0;
+   VGShadowInit(adaptive,-1);
+   m.quote=90.0; m.time_ms=1000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   m.quote=96.0; m.time_ms=2000;
+   VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
+   Check(adaptive.status==VG_SHADOW_EXIT && adaptive.net==40.0 && adaptive.reason==VG_SHADOW_STOP,
+         "SELL shadow uses the supplied executable Ask path");
+  }
+
 int OnInit()
   {
    WeightedObservations();
@@ -539,6 +581,7 @@ int OnInit()
    ExitPolicyStateScenarios();
    MonetaryExitScenarios();
    HybridExitScenarios();
+   ShadowExitScenarios();
    Check(VGProtectionShortfall(50.0,42.0)==8.0,"Desired versus committed shortfall is distinct");
    Check(VGProtectionShortfall(50.0,60.0)==0.0 && VGProtectionShortfall(50.0,EMPTY_VALUE)==EMPTY_VALUE,
          "Shortfall cannot invent missing protection or become negative");
