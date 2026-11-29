@@ -5,7 +5,10 @@
 
 struct VGBasketView
   {
-   bool active,net_known,cost_known,trailing_armed;
+   bool active,net_known,cost_known,trailing_armed,profit_active;
+   VG_EXIT_POLICY exit_policy;
+   double profit_lock_percent;
+   VGProtectionView protection;
    VG_BASKET_PHASE phase;
    VGPlan plan;
    int depth,executed,deepest,filled_mask,missed_mask;
@@ -1358,6 +1361,12 @@ public:
       out.phase=m_record.phase;
       out.status=(m_status=="" ? "FLAT" : m_status);
       out.cost_known=m_cost_known;
+      out.exit_policy=(m_record.phase==VG_FLAT ? m_config.exit_policy : m_record.exit_policy);
+      out.profit_lock_percent=(m_record.phase==VG_FLAT ? m_config.profit_lock_percent : m_record.profit_lock_percent);
+      out.profit_active=m_record.profit_active;
+      out.protection.peak=EMPTY_VALUE; out.protection.desired=EMPTY_VALUE;
+      out.protection.group_net=EMPTY_VALUE; out.protection.broker_net=EMPTY_VALUE;
+      out.protection.shortfall=EMPTY_VALUE;
       out.active=m_record.phase!=VG_FLAT && m_record.plan.depth>0 &&
                  m_record.plan.ladder.count>=2;
       out.be=EMPTY_VALUE; out.tp=EMPTY_VALUE; out.trail=EMPTY_VALUE;
@@ -1375,9 +1384,12 @@ public:
       out.planned_loss=m_record.planned_loss;
       out.planned_margin=m_record.planned_margin;
       out.trailing_armed=m_record.trailing_armed;
+      if(out.exit_policy==ADAPTIVE) ProtectionView(out.protection);
       out.invalidation=VGInvalidation(m_record.plan);
       out.invalidation_valid=true;
       if(!Project(out.invalidation,0.0,0.0,out.invalidation_net)) out.invalidation_net=EMPTY_VALUE;
+      if(out.trailing_armed)
+        { out.trail=m_record.trail_stop; out.trail_valid=true; }
       if(m_live_count<=0 || !out.net_known) return;
       out.be_valid=DisplayBE(out.be,out.be_net);
       if((m_record.executed<=m_record.fixed_tp_max || m_record.exit_policy==ADAPTIVE) && m_record.deepest>0 &&
