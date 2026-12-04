@@ -7,6 +7,10 @@
 #include "VWAPGrid\Dashboard.mqh"
 #include "VWAPGrid\Profiles.mqh"
 
+input VG_TIMEFRAME_PROFILE Timeframe_Profile=INTRADAY;
+input bool Use_Macro_Timeframe_Override=false;
+input bool Use_Pivot_Timeframe_Override=false;
+input bool Use_Micro_Timeframe_Override=false;
 input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
 input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
 input ENUM_TIMEFRAMES Micro_Timeframe=PERIOD_M3;
@@ -28,6 +32,8 @@ input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
 input double Profit_Lock_Percent=50.0;
 input VG_PLANNING_POLICY Planning_Policy=LEGACY_PLAN;
 input double Grid_Risk_Percent=2.0;
+input int Max_Grid_Entries=8;
+input double Account_Risk_Percent=4.0;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -45,8 +51,8 @@ string g_research_regime="";
 
 int OnInit()
   {
-   // Preserve the v0.4.0 explicit timeframe inputs at the RED checkpoint.
-   if(!VGResolveTimeframes(INTRADAY,true,true,true,Macro_Timeframe,Pivot_Timeframe,Micro_Timeframe,g_config))
+   if(!VGResolveTimeframes(Timeframe_Profile,Use_Macro_Timeframe_Override,Use_Pivot_Timeframe_Override,
+                           Use_Micro_Timeframe_Override,Macro_Timeframe,Pivot_Timeframe,Micro_Timeframe,g_config))
      {
       Print("VWAP Grid: Incompatible timeframe anchors");
       return INIT_PARAMETERS_INCORRECT;
@@ -68,6 +74,8 @@ int OnInit()
    g_config.profit_lock_percent=Profit_Lock_Percent;
    g_config.planning_policy=Planning_Policy;
    g_config.grid_risk_percent=Grid_Risk_Percent;
+   g_config.max_grid_entries=Max_Grid_Entries;
+   g_config.account_risk_percent=Account_Risk_Percent;
    // Fixed operational hypothesis; alternative rules remain research-only.
    g_config.geometry_rule=COVERAGE_FIRST;
    g_config.prefer_multi_entry=true;
@@ -77,6 +85,9 @@ int OnInit()
       Print("VWAP Grid: ",reason);
       return INIT_PARAMETERS_INCORRECT;
      }
+   // Integration safety gate: never route an unfinished policy to legacy order submission.
+   if(Planning_Policy==ADAPTIVE_17)
+     { Print("VWAP Grid: ADAPTIVE_17 integration incomplete"); return INIT_PARAMETERS_INCORRECT; }
    if(AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
      {
       Print("VWAP Grid: hedging account required");

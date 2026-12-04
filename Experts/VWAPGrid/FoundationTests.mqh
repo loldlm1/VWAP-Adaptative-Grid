@@ -9,6 +9,7 @@
 #include "Planning.mqh"
 #include "MarketRegime.mqh"
 #include "Profiles.mqh"
+#include "ExtendedGeometry.mqh"
 
 // --- Shared assertions and fixtures ---
 int g_failures=0;
@@ -916,12 +917,66 @@ void ProfileResolutionScenarios()
                                           PERIOD_D1,PERIOD_H1,PERIOD_M3,config);
    Check(resolved && config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M15,
          "INTRADAY without overrides resolves D1/H4/M15");
+   Check(VGResolveTimeframes(SCALPER,false,false,false,PERIOD_D1,PERIOD_H4,PERIOD_M15,config) &&
+         config.macro_tf==PERIOD_H8 && config.pivot_tf==PERIOD_H1 && config.micro_tf==PERIOD_M3 && !config.custom_profile,
+         "SCALPER ignores disabled overrides");
+   Check(VGResolveTimeframes(INTRADAY,true,true,true,PERIOD_H8,PERIOD_H1,PERIOD_M3,config) &&
+         config.macro_tf==PERIOD_H8 && config.pivot_tf==PERIOD_H1 && config.micro_tf==PERIOD_M3 && config.custom_profile,
+         "Explicit triplet retained for migrated presets");
+   Check(VGResolveTimeframes(INTRADAY,false,false,true,PERIOD_H8,PERIOD_H1,PERIOD_M5,config) &&
+         config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M5 && config.custom_profile,
+         "Independent Micro override retains Macro and Pivot preset");
+   Check(!VGResolveTimeframes(INTRADAY,false,true,false,PERIOD_D1,PERIOD_M5,PERIOD_M3,config),
+         "Incompatible override rejected without fallback");
+  }
+
+void ExtendedGeometryScenarios()
+  {
+   MqlRates previous; ZeroMemory(previous);
+   previous.time=D'2026.11.23 08:00:00'; previous.high=112.0; previous.low=88.0; previous.close=100.0;
+   const datetime anchor=previous.time+3600;
+   VGExtendedLadder ladder;
+   Check(VGBuildExtendedLadder(previous,anchor,0.1,ladder) && ladder.count==17 &&
+         MathAbs(ladder.prices[0]-60.4)<1e-8 && MathAbs(ladder.prices[7]-97.8)<1e-8 &&
+         ladder.prices[8]==100.0 && MathAbs(ladder.prices[9]-102.2)<1e-8 && MathAbs(ladder.prices[16]-139.6)<1e-8,
+         "Extended 8x8 preserves classic inner and experimental outer references");
+   VGVWAPSnapshot pivot; pivot.valid=true; pivot.anchor=anchor; pivot.value=100.0; pivot.sigma=4.4; pivot.observations=10;
+   Check(VGClassifyExtended(pivot,anchor+600,PERIOD_H1,2.0,ladder) &&
+         ladder.depth[8]==VG_NEAR && ladder.depth[0]==VG_FAR && ladder.depth[16]==VG_FAR &&
+         ladder.depth[5]==VG_NEAR && ladder.depth[11]==VG_NEAR,
+         "Symmetric tie across near boundary stays together in nearer class");
+   Check(VGExtendedZone(VG_BUY,100,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_BUY,90,100,90,110)==VG_MODERATE &&
+         VGExtendedZone(VG_BUY,110,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_BUY,111,100,90,110)==VG_EXCLUDED &&
+         VGExtendedZone(VG_SELL,100,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_SELL,110,100,90,110)==VG_MODERATE &&
+         VGExtendedZone(VG_SELL,90,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_SELL,89,100,90,110)==VG_EXCLUDED,
+         "BUY and SELL boundary equality follows approved zones");
+   pivot.observations=9;
+   Check(!VGClassifyExtended(pivot,anchor+540,PERIOD_H1,2.0,ladder) && VGExtendedEligibleMask(ladder,VG_BUY)==0,
+         "Nine completed M1 observations cannot authorize extended exposure");
+   pivot.observations=10; VGClassifyExtended(pivot,anchor+600,PERIOD_H1,2.0,ladder);
+   VGVWAPSnapshot macro=pivot; macro.value=50.0;
+   CVGExtendedSignals signals; VGEntrySignal signal;
+   signals.Evaluate(106.0,106.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"First eligible extended quote seeds only");
+   signals.Evaluate(97.8,97.8,macro,ladder,true,signal);
+   Check(signal.direction==VG_BUY && MathAbs(signal.pivot-97.8)<1e-8,"BUY gap selects deepest crossed real price");
+   signals.Evaluate(97.8,97.8,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Stationary quote cannot replay crossing");
+   signals.Evaluate(106.0,106.0,macro,ladder,false,signal);
+   signals.Evaluate(95.0,95.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Reopened gate cannot replay missed crossing");
+   Check(VGAdverseCross(VG_SELL,100.0,102.2,102.2) && !VGAdverseCross(VG_SELL,102.2,102.2,102.2) &&
+         !VGAdverseCross(VG_BUY,97.8,100.0,100.0),"Executable adverse equality is directional");
+   previous.high=100.1; previous.low=99.9;
+   Check(VGBuildExtendedLadder(previous,anchor,1.0,ladder)==false && ladder.count==1 && ladder.alias_mask[0]==131071,
+         "Collapsed executable slots retain aliases without synthetic levels");
   }
 
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
    ProfileResolutionScenarios();
+   ExtendedGeometryScenarios();
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();

@@ -65,7 +65,8 @@ bool VGAligned(const ENUM_TIMEFRAMES inner,const ENUM_TIMEFRAMES outer)
    return b%a==0 && 86400%b==0;
   }
 
-enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1, RECOVERY_EFFICIENT=2 };
+enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1, RECOVERY_EFFICIENT=2, ADAPTIVE_17=3 };
+enum VG_TIMEFRAME_PROFILE { INTRADAY=0, SCALPER=1 };
 enum VG_GEOMETRY_RULE { RECOVERY_FIRST=0, SPACING_FIRST=1, COVERAGE_FIRST=2 };
 enum VG_GEOMETRY_FALLBACK { VG_GEOMETRY_NONE=0, VG_GEOMETRY_VOLATILITY=1, VG_GEOMETRY_METRICS=2 };
 
@@ -112,6 +113,10 @@ struct VGConfig
    double          grid_risk_percent;
    VG_GEOMETRY_RULE geometry_rule;
    bool            prefer_multi_entry;
+   VG_TIMEFRAME_PROFILE profile;
+   bool            custom_profile;
+   int             max_grid_entries;
+   double          account_risk_percent;
   };
 
 bool VGValidateConfig(const VGConfig &c,string &reason)
@@ -137,7 +142,13 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
    else if(c.exit_policy==ADAPTIVE && (!VGValidNumber(c.profit_lock_percent) ||
            c.profit_lock_percent<=0.0 || c.profit_lock_percent>=100.0))
       reason="Profit_Lock_Percent must be strictly between 0 and 100";
-   else if(c.planning_policy!=LEGACY_PLAN && !VGNormalizedPolicy(c.planning_policy))
+   else if(c.planning_policy==ADAPTIVE_17 &&
+           (c.pivot_type!=Camarilla || c.exit_policy!=ADAPTIVE ||
+            c.max_grid_entries<1 || c.max_grid_entries>8 ||
+            !VGValidNumber(c.account_risk_percent) || c.account_risk_percent<=0.0 || c.account_risk_percent>=100.0 ||
+            !VGValidNumber(c.grid_risk_percent) || c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))
+      reason="Invalid ADAPTIVE_17 configuration";
+   else if(c.planning_policy!=LEGACY_PLAN && c.planning_policy!=ADAPTIVE_17 && !VGNormalizedPolicy(c.planning_policy))
       reason="Invalid Planning_Policy";
    else if(VGNormalizedPolicy(c.planning_policy) && (!VGValidNumber(c.grid_risk_percent) ||
            c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))
