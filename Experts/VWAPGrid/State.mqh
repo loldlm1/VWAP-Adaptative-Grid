@@ -72,7 +72,7 @@ enum VG_GEOMETRY_FALLBACK { VG_GEOMETRY_NONE=0, VG_GEOMETRY_VOLATILITY=1, VG_GEO
 
 bool VGNormalizedPolicy(const VG_PLANNING_POLICY policy)
   {
-   return policy==RISK_NORMALIZED || policy==RECOVERY_EFFICIENT;
+   return policy==RISK_NORMALIZED || policy==RECOVERY_EFFICIENT || policy==ADAPTIVE_17;
   }
 
 bool VGRiskBudget(const double equity,const double percent,const double absolute_cap,double &budget)

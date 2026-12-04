@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — provisional integration (not released)
+
+- Story #46: explicit profile resolution and extended Camarilla geometry, deterministic subset planning, budget/reservation and recovery/protection changes.
+- Extend state migration and research schema; add a preset migration CLI and research integrity analyzer; retain one cumulative native runner.
+- Native evidence, complete compatibility/lifecycle/visual integration, final activation and independent review remain pending. The new policy is disabled until those development gaps are resolved. Existing v0.4.0 historical acceptance is not evidence for this candidate.
+
+
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 
 - #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).

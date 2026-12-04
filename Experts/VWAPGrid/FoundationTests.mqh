@@ -10,6 +10,7 @@
 #include "MarketRegime.mqh"
 #include "Profiles.mqh"
 #include "ExtendedGeometry.mqh"
+#include "ExtendedPlanning.mqh"
 
 // --- Shared assertions and fixtures ---
 int g_failures=0;
@@ -315,7 +316,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=7; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=8; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -375,7 +376,7 @@ void ExitPolicyStateScenarios()
    old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
    old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==7 && migrated.exit_policy==STRUCTURAL &&
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==8 && migrated.exit_policy==STRUCTURAL &&
          migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
          migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
          migrated.sl_pending_stop==100.0 && !migrated.profit_active,
@@ -642,7 +643,7 @@ void RiskPolicyScenarios()
    VGBasketRecordV5 old; ZeroMemory(old);
    old.schema=5; old.phase=VG_FLAT; old.exit_policy=ADAPTIVE; old.profit_lock_percent=25.0;
    VGBasketRecord out;
-   Check(VGMigrateBasketV5(old,out) && out.schema==7 && out.planning_policy==LEGACY_PLAN &&
+   Check(VGMigrateBasketV5(old,out) && out.schema==8 && out.planning_policy==LEGACY_PLAN &&
          out.exit_policy==ADAPTIVE && out.profit_lock_percent==25.0 &&
          !out.initial_risk_known && out.risk_budget==0.0,"V5 migration preserves exit and does not invent normalized history");
    old.schema=4;
@@ -766,7 +767,9 @@ void FrozenGeometryScenarios()
          "Sparse SELL geometry mirrors BUY");
    VGBasketRecordV6 old; ZeroMemory(old);
    old.schema=6; old.phase=VG_ACTIVE; old.identity=7;
-   old.plan.ladder=ladder; old.plan.direction=VG_BUY; old.plan.start=6;
+   old.plan.ladder.period=ladder.period; old.plan.ladder.source=ladder.source; old.plan.ladder.count=ladder.count;
+   for(int i=0;i<VG_LEGACY_MAX_PIVOTS;i++) old.plan.ladder.prices[i]=ladder.prices[i];
+   old.plan.direction=VG_BUY; old.plan.start=6;
    old.plan.depth=3; old.plan.invalidation_index=3;
    old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
    old.trail_reached=-1; old.executed=1; old.deepest=1; old.reached=1;
@@ -775,7 +778,7 @@ void FrozenGeometryScenarios()
    old.loss_cap=20.0; old.risk_budget=20.0; old.initial_risk=15.0;
    old.initial_risk_known=true; old.structural_max=3;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV6(old,migrated) && migrated.schema==7 &&
+   Check(VGMigrateBasketV6(old,migrated) && migrated.schema==8 &&
          migrated.requested_policy==RISK_NORMALIZED && VGPlanMask(migrated.plan)==7 &&
          migrated.risk_budget==20.0 && !migrated.geometry_metrics_known && migrated.ids[0]==42,
          "V6 migration retains contiguous selection and normalized budget without invented metrics");
@@ -788,7 +791,7 @@ void FrozenGeometryScenarios()
    migrated.volatility_ready=true; migrated.geometry_metrics_known=true; migrated.planning_sigma=5.0;
    migrated.geometry_rbr=0.5; migrated.geometry_nrd=1.0; migrated.geometry_nsc=2.0;
    migrated.geometry_ase=0.6931471805599453; migrated.geometry_peak_lots=0.02;
-   Check(VGValidateBasketRecord(migrated),"Schema 7 retains a valid sparse active geometry and its frozen diagnostics");
+   Check(VGValidateBasketRecord(migrated),"Schema 8 retains a valid migrated sparse active geometry and its frozen diagnostics");
    migrated.pending_level=2; migrated.pending_time=D'2026.11.23 10:00:00';
    Check(!VGValidateBasketRecord(migrated),"Excluded persisted entry intent cannot authorize exposure");
    migrated.pending_level=3;
@@ -972,11 +975,73 @@ void ExtendedGeometryScenarios()
          "Collapsed executable slots retain aliases without synthetic levels");
   }
 
+void ExtendedPlanningScenarios()
+  {
+   double budget;
+   Check(VGAdaptiveBudget(1000.0,1200.0,1.0,0.0,budget) && budget==10.0,
+         "Floating profit cannot increase new basket risk base above balance");
+   Check(VGAdaptiveBudget(1000.0,800.0,1.0,5.0,budget) && budget==5.0,
+         "Equity contraction and absolute cap both constrain budget");
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.adaptive17=true; c.costs_known=true; c.ledger_known=true;
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100.0; c.tick.bid=99.0; c.tick_size=1.0; c.free_margin=1000.0; c.recovery_offset=2;
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=5; ladder.classified=true; ladder.sigma=5.0;
+   for(int i=0;i<5;i++) { ladder.prices[i]=80.0+10.0*i; ladder.buy_zone[i]=VG_DEEP; }
+   VGConfig config; ZeroMemory(config); config.max_grid_entries=8; config.recovery_offset=2; config.invalidation_offset=1;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=2; signal.pivot=100.0;
+   VGPlan plan;
+   Check(VGBuildExtendedPlan(ladder,signal,config,3,plan) && plan.depth==2 && VGInvalidation(plan)==80.0 &&
+         !VGBuildExtendedPlan(ladder,signal,config,5,plan),"Distinct real invalidation cannot be consumed by entry selection");
+   VGPlanResult selected; VGPlanResult frontier[]; VGExtendedSearchReport report;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) &&
+         report.complete && report.expected==4 && report.evaluated==2 && report.pruned==2 && report.unvisited==0 &&
+         selected.plan.selected_mask==3 && selected.expected==2 && MathAbs(selected.loss-30.0)<1e-8,
+         "Exact small opportunity evaluates both feasible masks and both structurally pruned masks");
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,10.0,selected,frontier,report) &&
+         selected.plan.selected_mask==1 && selected.ase==EMPTY_VALUE,
+         "Feasible singleton remains selectable when larger plan breaches budget");
+   c.costs_known=false;
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) && !report.complete,
+         "Unknown planning costs cannot produce an extended winner");
+   VGBasketRecordV7 old; ZeroMemory(old); old.schema=7; old.phase=VG_FLAT;
+   old.exit_policy=STRUCTURAL; old.planning_policy=LEGACY_PLAN; old.requested_policy=LEGACY_PLAN;
+   VGBasketRecord upgraded;
+   Check(VGMigrateBasketV7(old,upgraded) && upgraded.schema==8 && upgraded.profile==-1 && !upgraded.reservation_known,
+         "V7 migration does not invent profile or reservation data");
+  }
+
+void ExtendedExitScenarios()
+  {
+   CVGTestExitProjection p; p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
+   VGPlan plan; ZeroMemory(plan); plan.direction=VG_BUY; plan.start=1; plan.depth=1;
+   plan.ladder.count=4; plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0; plan.invalidation_index=0;
+   VGExitMarket m; m.quote=110.0; m.tick_size=0.25; m.stops=0.25; m.freeze=0.0; m.time_ms=1000;
+   VGExitState prior; ZeroMemory(prior); prior.reached=-1; VGExitDecision d;
+   VGAdaptiveExit17(p,plan,1,VG_COST_KNOWN,50.0,m,prior,d);
+   Check(d.activated && d.next.stop==105.0 && d.target==110.0,"Extended exit activates at nearest positive reference with full monetary floor");
+   VGAdaptiveExit17(p,plan,1,VG_COST_PROVISIONAL,50.0,m,prior,d);
+   Check(d.fallback && !d.activated,"Provisional costs use positive market-close fallback");
+   VGAdaptiveExit17(p,plan,1,VG_COST_UNAVAILABLE,50.0,m,prior,d);
+   Check(!d.fallback && !d.activated,"Unavailable net cannot initiate new protection or profit closure");
+   prior.active=true; prior.stop=102.0; prior.peak=100.0; prior.reached=2; m.stops=6.0;
+   VGAdaptiveExit17(p,plan,1,VG_COST_KNOWN,50.0,m,prior,d);
+   Check(!d.advanced && d.next.stop==102.0,"Extended monetary lock rejects partial improvement below desired floor");
+   m.quote=150.0; m.stops=0.25;
+   VGAdaptiveExit17(p,plan,1,VG_COST_KNOWN,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==125.0 && d.next.reached==3 && d.structural==110.0,
+         "Real structural trailing stops at last reference while money lock can progress");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
    ProfileResolutionScenarios();
    ExtendedGeometryScenarios();
+   ExtendedPlanningScenarios();
+   ExtendedExitScenarios();
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();

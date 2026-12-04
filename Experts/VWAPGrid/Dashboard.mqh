@@ -51,7 +51,7 @@ class CVGDashboard
   {
 private:
    bool m_enabled,m_tester,m_minimized,m_dirty,m_details;
-   int m_panel_height,m_row_step,m_row_font;
+   int m_panel_height,m_row_step,m_row_font,m_panel_width;
    string m_prefix,m_pref;
    int m_x,m_y,m_digits,m_segment,m_freeze_id;
    ulong m_last_refresh;
@@ -257,9 +257,9 @@ private:
      {
       const string r=IntegerToString(row);
       const int y=m_y+30+row*m_row_step;
-      Label("row_l"+r,m_x+10,y,data.label,data.heading ? VG_UI_SECTION : VG_UI_LABEL,m_row_font);
+      Label("row_l"+r,m_x+10,y,Short(data.label,m_panel_width<300 ? 17 : 24),data.heading ? VG_UI_SECTION : VG_UI_LABEL,m_row_font);
       if(data.heading) DeleteKey("row_v"+r);
-      else Label("row_v"+r,m_x+146,y,data.value,data.shade,m_row_font);
+      else Label("row_v"+r,m_x+(m_panel_width<300 ? 108 : 146),y,Short(data.value,m_panel_width<300 ? 21 : 29),data.shade,m_row_font);
      }
 
    string BasketPhase(const VGBasketView &basket)
@@ -280,6 +280,7 @@ private:
 
    string PlanningName(const VGBasketView &basket)
      {
+      if(basket.planning_policy==ADAPTIVE_17) return "ADAPTIVE 17";
       if(basket.planning_policy==RECOVERY_EFFICIENT) return "RECOVERY EFFICIENT";
       if(basket.requested_policy==RECOVERY_EFFICIENT && basket.planning_policy==RISK_NORMALIZED)
          return "NORMALIZED (fallback)";
@@ -317,6 +318,13 @@ private:
    void GeometryRows(VGPanelRow &rows[],int &n,const VGBasketView &basket,
                      const VGVWAPSnapshot &micro)
      {
+      if(basket.requested_policy==ADAPTIVE_17)
+        {
+         AddRow(rows,n,"Add control",basket.add_control);
+         AddRow(rows,n,"Reserve / ceiling",RiskAmount(basket.reserved_risk)+" / "+RiskAmount(basket.strategy_ceiling));
+         if(basket.active) AddRow(rows,n,"Plan / fills",IntegerToString(VGPlannedCount(basket.plan))+" / "+IntegerToString(basket.executed));
+         return;
+        }
       if(basket.requested_policy!=RECOVERY_EFFICIENT) return;
       string rule=(basket.geometry_rule==RECOVERY_FIRST ? "RECOVERY FIRST" :
                    (basket.geometry_rule==COVERAGE_FIRST ? "COVERAGE FIRST" : "SPACING FIRST"));
@@ -363,7 +371,7 @@ private:
       int n=0;
       const bool flat=(basket.phase==VG_FLAT);
       const bool normalized=VGNormalizedPolicy(basket.planning_policy);
-      const bool geometry=(basket.requested_policy==RECOVERY_EFFICIENT);
+      const bool geometry=(basket.requested_policy==RECOVERY_EFFICIENT || basket.requested_policy==ADAPTIVE_17);
       const bool adaptive=(basket.exit_policy==ADAPTIVE);
       const string account=m_tester ? "TESTER" :
          (AccountInfoInteger(ACCOUNT_TRADE_MODE)==ACCOUNT_TRADE_MODE_DEMO ? "DEMO" : "REAL");
@@ -378,7 +386,7 @@ private:
          Section(rows,n,"MARKET / DIAGNOSTICS");
          AddRow(rows,n,"Mode",account+" / HEDGING");
          AddRow(rows,n,"Macro / regime",DirectionName(direction)+" / "+regime_name,regime_color);
-         AddRow(rows,n,"VWAP M / m",vwap);
+         AddRow(rows,n,"VWAP Macro / Pivot",vwap);
          AddRow(rows,n,"KER / BW / P80",regime.known ?
             DoubleToString(regime.adverse_ker,2)+" / "+DoubleToString(regime.expansion,5)+" / "+DoubleToString(regime.p80,5) : "warming up");
          AddRow(rows,n,"Cost estimate",basket.cost_known ? "ESTIMATED" : "PROVISIONAL",
@@ -421,9 +429,10 @@ private:
         }
 
       Section(rows,n,"MARKET");
+      AddRow(rows,n,"Profile",basket.profile_name);
       AddRow(rows,n,"Macro direction",DirectionName(direction),PanelDirection(direction));
-      AddRow(rows,n,"Regime",regime_name,regime_color);
-      AddRow(rows,n,"VWAP M / m",vwap);
+      AddRow(rows,n,"Micro regime",regime_name,regime_color);
+      AddRow(rows,n,"VWAP Macro / Pivot",vwap);
       Section(rows,n,"PLANNING");
       AddRow(rows,n,"Policy",PlanningName(basket),VG_UI_SECTION);
       GeometryRows(rows,n,basket,micro);
@@ -592,7 +601,7 @@ private:
      {
       const int w=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS);
       const int h=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS);
-      m_x=(int)MathMax(0,MathMin(m_x,MathMax(0,w-350)));
+      m_x=(int)MathMax(0,MathMin(m_x,MathMax(0,w-m_panel_width)));
       m_y=(int)MathMax(0,MathMin(m_y,MathMax(0,h-PanelHeight())));
      }
 
@@ -622,7 +631,7 @@ public:
       // Terminal global variable names are limited to 63 characters.
       if(StringLen(m_pref)>58) m_pref=StringSubstr(m_pref,0,58);
       m_x=12; m_y=24; m_minimized=false; m_details=false;
-      m_panel_height=222; m_row_step=18; m_row_font=9;
+      m_panel_height=222; m_row_step=18; m_row_font=9; m_panel_width=350;
       if(!m_tester)
         {
          if(GlobalVariableCheck(m_pref+".x")) m_x=(int)GlobalVariableGet(m_pref+".x");
@@ -674,8 +683,8 @@ public:
       m_view_deviation=deviation; m_view_signal=signal_status;
       const datetime minute=VGAnchor(now,PERIOD_M1);
       VWAPLines(minute,macro,micro,deviation);
-      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,"Macro VWAP",minute,VG_INFO,1,STYLE_DOT);
-      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,"Micro VWAP",minute,VG_ACCENT,1,STYLE_DOT);
+      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,"Macro VWAP "+EnumToString(basket.macro_tf),minute,VG_INFO,1,STYLE_DOT);
+      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,"Pivot VWAP "+EnumToString(basket.pivot_tf),minute,VG_ACCENT,1,STYLE_DOT);
       Horizontal("upper_now",micro.valid ? micro.value+deviation*micro.sigma : EMPTY_VALUE,"Upper",minute,VG_MUTED,1,STYLE_DOT);
       Horizontal("lower_now",micro.valid ? micro.value-deviation*micro.sigma : EMPTY_VALUE,"Lower",minute,VG_MUTED,1,STYLE_DOT);
       Freeze(now,regime_name=="FREEZE");
@@ -691,6 +700,10 @@ public:
          if(basket.active && i<basket.plan.ladder.count)
            {
             string label="Frozen P"+IntegerToString(i+1);
+            string semantic="";
+            if(basket.planning_policy==ADAPTIVE_17 && i<basket.extended.count)
+               for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
+                  if(basket.extended.slot_index[slot]==i) semantic+=(semantic=="" ? "" : "/")+VGExtendedLabel(slot);
             color shade=VG_INFO;
             for(int level=1;level<=basket.plan.depth;level++)
                if(VGLevelIndex(basket.plan,level)==i)
@@ -704,6 +717,7 @@ public:
                   else label+=" READY";
                  }
             if(i==basket.plan.invalidation_index) label="Frozen boundary";
+            if(semantic!="") label=semantic+" "+label;
             Horizontal("frozen"+k,basket.plan.ladder.prices[i],label,minute,shade,1,STYLE_DASH);
            }
          else { DeleteKey("frozen"+k); DeleteKey("frozen"+k+"_txt"); }
@@ -719,18 +733,20 @@ public:
       Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,"INVALID"+estimate+Money(basket.invalidation_net),minute,VG_SELL_COLOR,3,STYLE_SOLID);
 
       VGPanelRow rows[VG_PANEL_MAX_ROWS];
-      const int count=BuildPanelRows(rows,macro,micro,basket,direction,regime,regime_name);
+      int count=BuildPanelRows(rows,macro,micro,basket,direction,regime,regime_name);
+      m_panel_width=(int)MathMin(350,MathMax(230,ChartGetInteger(0,CHART_WIDTH_IN_PIXELS)*0.68));
       // Fit the normal overview and diagnostics into modest chart heights.
       // At smaller sizes compress row spacing before clamping the panel.
       const int available=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS);
       m_row_step=(int)MathMax(14,MathMin(18,(available-66)/MathMax(1,count)));
       m_row_font=(m_row_step<17 ? 8 : 9);
+      count=(int)MathMin(count,MathMax(1,(available-66)/m_row_step));
       m_panel_height=66+count*m_row_step;
       Clamp();
-      Box("panel",m_x,m_y,350,PanelHeight(),VG_UI_SURFACE);
-      Box("header",m_x+1,m_y+1,280,23,VG_UI_HEADER,true);
-      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.4.0",VG_UI_SECTION,10);
-      PanelButton("toggle",324,22,m_minimized ? "+" : "-");
+      Box("panel",m_x,m_y,m_panel_width,PanelHeight(),VG_UI_SURFACE);
+      Box("header",m_x+1,m_y+1,m_panel_width-70,23,VG_UI_HEADER,true);
+      Label("title",m_x+10,m_y+5,(m_panel_width<300 ? "VWAP GRID 0.5.0" : "VWAP ADAPTIVE GRID  |  v0.5.0"),VG_UI_SECTION,10);
+      PanelButton("toggle",m_panel_width-26,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {
          DeleteKey("details");
@@ -740,7 +756,7 @@ public:
         }
       else
         {
-         PanelButton("details",283,39,m_details ? "Main" : "Info");
+         PanelButton("details",m_panel_width-67,39,m_details ? "Main" : "Info");
          for(int i=0;i<count;i++) PaintRow(i,rows[i]);
          for(int i=count;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
@@ -749,8 +765,8 @@ public:
                               (basket.phase==VG_RECOVERY ? "RECOVERY REQUIRED: "+basket.status :
                               (basket.phase==VG_CLOSING ? "CLOSING: "+basket.status : basket.status)));
          const int footer=m_y+32+count*m_row_step;
-         Label("status",m_x+10,footer,Short(status,49),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);
-         Label("signal",m_x+10,footer+15,Short(signal_status,52),VG_UI_LABEL,8);
+         Label("status",m_x+10,footer,Short(status,m_panel_width<300 ? 32 : 49),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);
+         Label("signal",m_x+10,footer+15,Short(signal_status,m_panel_width<300 ? 34 : 52),VG_UI_LABEL,8);
         }
       if(m_dirty) { ChartRedraw(); m_dirty=false; }
      }

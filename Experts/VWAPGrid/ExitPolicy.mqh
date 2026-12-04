@@ -271,4 +271,64 @@ void VGAdaptiveExit(CVGExitProjection &projection,const VGPlan &plan,
      }
   }
 
+
+// ADAPTIVE_17 uses only real favorable references and the full modeled
+// monetary floor. The old ADAPTIVE contract remains unchanged.
+enum VG_COST_QUALITY { VG_COST_UNAVAILABLE=0, VG_COST_PROVISIONAL=1, VG_COST_KNOWN=2 };
+
+void VGAdaptiveExit17(CVGExitProjection &projection,const VGPlan &plan,const int deepest,
+                      const VG_COST_QUALITY quality,const double percent,const VGExitMarket &m,
+                      const VGExitState &prior,VGExitDecision &out)
+  {
+   ZeroMemory(out); out.next=prior;
+   out.target=EMPTY_VALUE; out.current_net=EMPTY_VALUE; out.desired=EMPTY_VALUE;
+   out.monetary=EMPTY_VALUE; out.structural=EMPTY_VALUE;
+   const VG_DIRECTION dir=plan.direction;
+   const int origin=VGLevelIndex(plan,deepest),n=plan.ladder.count;
+   if(quality==VG_COST_UNAVAILABLE || (dir!=VG_BUY && dir!=VG_SELL) ||
+      origin<0 || origin>=n || n<2 || n>VG_MAX_PIVOTS || plan.invalidation_index<0 || plan.invalidation_index>=n ||
+      !VGValidNumber(percent) || percent<=0.0 || percent>=100.0 ||
+      !VGValidNumber(m.tick_size) || m.tick_size<=0.0 ||
+      !projection.Net(m.quote,out.current_net) || !VGValidNumber(out.current_net)) return;
+   const bool target_known=VGExitTarget(projection,plan,deepest,out.target);
+   const bool target_hit=target_known && (double)dir*(m.quote-out.target)>=0.0 && out.current_net>0.0;
+   if(!prior.active && !target_hit) return;
+   out.attempt=!prior.active && target_hit;
+   if(quality==VG_COST_PROVISIONAL)
+     { out.fallback=!prior.active && target_hit; return; }
+   if(quality!=VG_COST_KNOWN) return;
+   const double peak=prior.active ? MathMax(prior.peak,out.current_net) : out.current_net;
+   if(!VGValidNumber(peak) || peak<0.0) return;
+   out.desired=peak*percent/100.0;
+   if(prior.active && peak>prior.peak) { out.next.peak=peak; out.changed=true; }
+   // Track only actual ladder references, never the legacy synthetic extension.
+   const int oriented_origin=dir==VG_BUY ? origin : n-1-origin;
+   long reached=-1;
+   for(int j=oriented_origin+1;j<n;j++)
+     {
+      double price;
+      if(!VGTrailReference(plan,j,price)) return;
+      if((double)dir*(m.quote-price)<0.0) break;
+      reached=j;
+     }
+   if(reached>out.next.reached) { out.next.reached=reached; out.changed=true; }
+   bool structure=false;
+   const long previous=out.next.reached-1;
+   double candidate,net;
+   if(previous>oriented_origin && previous<n && VGTrailReference(plan,previous,candidate) &&
+      (double)dir*(candidate-VGInvalidation(plan))>0.0 &&
+      VGTrailImproves(dir,prior.active,prior.stop,candidate) && VGExitStopValid(dir,m,candidate) &&
+      projection.Net(candidate,net) && VGValidNumber(net) && net>0.0)
+     { out.structural=candidate; structure=true; }
+   const bool money=VGExitMoneyStop(projection,dir,m,VGInvalidation(plan),prior,out.desired,false,out.monetary);
+   if(!money && !structure)
+     { if(!prior.active && target_hit) out.fallback=true; return; }
+   const bool money_wins=money && (!structure || (double)dir*(out.monetary-out.structural)>0.0);
+   out.next.stop=money_wins ? out.monetary : out.structural;
+   out.next.peak=peak; out.next.active=true;
+   out.advanced=true; out.changed=true;
+   if(!prior.active)
+     { out.activated=true; out.next.activation_ms=m.time_ms; out.next.route=money_wins ? VG_ACT_MONEY : VG_ACT_STRUCTURE; }
+  }
+
 #endif

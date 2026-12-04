@@ -20,6 +20,7 @@ struct VGPlanningContext
    double base,minimum,maximum,step,cost,ledger,free_margin,account_volume,volume_limit,tick_size;
    int executed,live_count,fixed_max,recovery_offset;
    bool costs_known,ledger_known;
+   bool adaptive17;
    double geometry_sigma; // Frozen unscaled planning observation; unused by legacy controls.
    VGExposure live[VG_MAX_MEMBERS];
   };
@@ -189,7 +190,7 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
    if(budget>0.0 && loss>budget) return VGPlanningFail(out,VG_PLAN_BUDGET,"MONETARY_CAP");
    if(!VGValidNumber(s.margin) || s.margin+MathMax(0.0,current_net-net)>c.free_margin)
       return VGPlanningFail(out,VG_PLAN_CONSTRAINT,"PROJECTED_EQUITY_MARGIN");
-   if(c.executed+s.count<=c.fixed_max)
+   if(c.adaptive17 || c.executed+s.count<=c.fixed_max)
      {
       bool profitable=false;
       const int dir=(int)plan.direction;
@@ -233,7 +234,8 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
                     const int first_level,const double budget,const bool diagnostic,VGPlanResult &out)
   {
    ZeroMemory(out); out.plan=plan; out.rbr=0.0; out.coverage=EMPTY_VALUE; out.nsc=EMPTY_VALUE; out.ase=EMPTY_VALUE;
-   if(!VGValidGeometry(plan) || plan.depth>7 || !VGLevelSelected(plan,first_level) ||
+   if(!VGValidGeometry(plan) || (!c.adaptive17 && plan.depth>7) ||
+      (c.adaptive17 && (VGPlannedCount(plan)>8 || !c.costs_known || budget<=0.0)) || !VGLevelSelected(plan,first_level) ||
       plan.ladder.count<2 || plan.ladder.count>VG_MAX_PIVOTS ||
       (plan.direction!=VG_BUY && plan.direction!=VG_SELL) ||
       plan.invalidation_index<0 || plan.invalidation_index>=plan.ladder.count ||
@@ -348,7 +350,7 @@ int VGEvaluateGeometries(CVGPlanningMarket &market,const VGPlanningContext &c,
    if(ArraySize(results)<VG_MAX_GEOMETRIES) return 0;
    for(int i=0;i<ArraySize(results);i++) ZeroMemory(results[i]);
    int count=0;
-   if(ladder.count<2 || ladder.count>VG_MAX_PIVOTS || signal.pivot_index<0 ||
+   if(ladder.count<2 || ladder.count>VG_LEGACY_MAX_PIVOTS || signal.pivot_index<0 ||
       signal.pivot_index>=ladder.count || config.invalidation_offset<1 ||
       (signal.direction!=VG_BUY && signal.direction!=VG_SELL)) return 0;
    const int adverse=(signal.direction==VG_BUY ? signal.pivot_index : ladder.count-1-signal.pivot_index);

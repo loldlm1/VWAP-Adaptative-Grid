@@ -180,7 +180,7 @@ public:
       ArrayResize(m_post,0);
       ArrayResize(m_shadows,0); m_shadow_attempt=0;
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
-      Event("RUN",0,0,StringFormat("schema=4;version=0.4.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
+      Event("RUN",0,0,StringFormat("schema=5;version=0.5.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
                   symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
                   EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
                   EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
@@ -198,6 +198,9 @@ public:
                   (int)VGNormalizedPolicy(c.planning_policy),
                   (c.planning_policy==RECOVERY_EFFICIENT ? EnumToString(c.geometry_rule) : "NA"),
                   (c.planning_policy==RECOVERY_EFFICIENT ? IntegerToString((int)c.prefer_multi_entry) : "NA")));
+      Event("RUN_CONFIG",0,0,"run_id="+stamp+";source_sha=NA;terminal_build="+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD))+
+            ";profile="+EnumToString(c.profile)+";custom="+IntegerToString((int)c.custom_profile)+
+            ";entry_cap="+IntegerToString(c.max_grid_entries)+";strategy_risk_percent="+VGRNum(c.account_risk_percent));
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 
@@ -395,7 +398,7 @@ public:
               }
       ArrayResize(m_shadows,0);
       for(int i=0;i<ArraySize(m_post);i++) PostResult(m_post[i],false);
-      Event("RUN_END",0,0,"complete=1");
+      Event("RUN_END",0,0,"complete=1;rows="+IntegerToString(m_seq+1));
       Flush();
       if(Enabled()) { FileFlush(m_file); FileClose(m_file); m_file=INVALID_HANDLE; }
       Print("VG RESEARCH: export finished ",m_name);
