@@ -8,6 +8,7 @@
 #include "Execution.mqh"
 #include "Planning.mqh"
 #include "MarketRegime.mqh"
+#include "Profiles.mqh"
 
 // --- Shared assertions and fixtures ---
 int g_failures=0;
@@ -907,9 +908,20 @@ void GeometrySelectionScenarios()
          !VGVolatilityReady(micro,now,PERIOD_H1,3.0),"Readiness requires current anchor and usable tick-scale volatility");
   }
 
+// --- Profile resolution ---
+void ProfileResolutionScenarios()
+  {
+   VGConfig config; ZeroMemory(config);
+   const bool resolved=VGResolveTimeframes(INTRADAY,false,false,false,
+                                          PERIOD_D1,PERIOD_H1,PERIOD_M3,config);
+   Check(resolved && config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M15,
+         "INTRADAY without overrides resolves D1/H4/M15");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
+   ProfileResolutionScenarios();
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();

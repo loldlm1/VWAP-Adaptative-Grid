@@ -5,6 +5,7 @@
 #include "VWAPGrid\BasketEngine.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 #include "VWAPGrid\Dashboard.mqh"
+#include "VWAPGrid\Profiles.mqh"
 
 input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
 input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
@@ -44,9 +45,12 @@ string g_research_regime="";
 
 int OnInit()
   {
-   g_config.macro_tf=Macro_Timeframe;
-   g_config.pivot_tf=Pivot_Timeframe;
-   g_config.micro_tf=Micro_Timeframe;
+   // Preserve the v0.4.0 explicit timeframe inputs at the RED checkpoint.
+   if(!VGResolveTimeframes(INTRADAY,true,true,true,Macro_Timeframe,Pivot_Timeframe,Micro_Timeframe,g_config))
+     {
+      Print("VWAP Grid: Incompatible timeframe anchors");
+      return INIT_PARAMETERS_INCORRECT;
+     }
    g_config.pivot_type=Pivot_Type;
    g_config.entry_mode=Entry_Mode;
    g_config.deviation=Standard_Deviation;
