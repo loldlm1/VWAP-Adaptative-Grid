@@ -4,6 +4,7 @@ import csv
 import json
 from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
+from urllib.parse import unquote
 
 FIELDS = ['seq','time_msc','basket','event','level','bid','ask','detail']
 
@@ -25,9 +26,21 @@ def analyze(stream):
     censored = set()
     errors = []
     schema, end, rows = None, False, 0
+    search, snapshot = None, None
+    incomplete_searches = 0
     def issue(message):
         if len(errors) < 100:
             errors.append(message)
+    def finish_search():
+        if search and len(search['masks']) != search['frontier']:
+            issue('Incomplete search frontier: ' + search['opportunity'])
+    def finish_snapshot():
+        if snapshot:
+            if snapshot['slots'] != set(range(17)) or set(snapshot['prices']) != set(range(snapshot['unique'])):
+                issue('Incomplete ladder snapshot: ' + snapshot['id'])
+            for i, mask in snapshot['aliases'].items():
+                if mask != snapshot['observed'][i]:
+                    issue('Ladder alias mismatch: ' + snapshot['id'])
     if reader.fieldnames != FIELDS:
         issue('Invalid CSV header')
     try:
@@ -41,7 +54,17 @@ def analyze(stream):
                 if end:
                     issue('Rows after RUN_END')
                 event, basket = row['event'], int(row['basket'])
-                fields = dict(p.split('=', 1) for p in row['detail'].split(';') if '=' in p)
+                fields = {}
+                for part in row['detail'].split(';'):
+                    if '=' not in part:
+                        continue
+                    key, value = part.split('=', 1)
+                    if key in fields and schema == '5':
+                        raise ValueError('Duplicate detail key: ' + key)
+                    fields[key] = unquote(value) if schema == '5' or (event == 'RUN' and row['detail'].startswith('schema=5;')) else value
+                if snapshot and event != 'LADDER_LEVEL':
+                    finish_snapshot()
+                    snapshot = None
                 counts[event] += 1
                 if event == 'RUN':
                     schema = fields.get('schema')
@@ -51,6 +74,58 @@ def analyze(stream):
                     end = True
                     if fields.get('complete') != '1' or (schema == '5' and int(fields.get('rows', '-1')) != rows):
                         issue('Invalid RUN_END')
+                elif event == 'ADAPTIVE17_SEARCH':
+                    finish_search()
+                    expected, evaluated, pruned, unvisited, feasible, frontier = (int(fields[k]) for k in ('expected','evaluated','pruned','unvisited','feasible','frontier'))
+                    complete = fields['complete']
+                    if (min(expected, evaluated, pruned, unvisited, feasible, frontier) < 0 or
+                        expected != evaluated + pruned + unvisited or frontier > feasible or feasible > evaluated or
+                        complete not in ('0','1') or (complete == '1' and unvisited)):
+                        issue('Invalid search accounting at row ' + str(rows))
+                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set()}
+                    incomplete_searches += int(complete != '1')
+                elif event == 'ADAPTIVE17_FRONTIER':
+                    mask = int(fields['mask'])
+                    if not search or search['opportunity'] != fields['opportunity'] or mask in search['masks'] or mask <= 0:
+                        issue('Invalid frontier member at row ' + str(rows))
+                    else:
+                        for k in ('loss','peak_lots','rbr','nrd','nsc'):
+                            if number(fields[k]) < 0:
+                                raise ValueError('Negative geometry metric: ' + k)
+                        if fields['ase'] != 'NA' and number(fields['ase']) < 0:
+                            raise ValueError('Negative spacing metric')
+                        search['masks'].add(mask)
+                elif event == 'GEOMETRY_SELECTED' and fields.get('effective') == 'ADAPTIVE_17':
+                    if (not search or not search['complete'] or search['opportunity'] != fields['opportunity'] or
+                        int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier']):
+                        issue('Selected mask outside complete frontier at row ' + str(rows))
+                elif event == 'LADDER_SNAPSHOT':
+                    unique = int(fields['unique'])
+                    if not 0 <= unique <= 17 or fields['role'] not in ('current','frozen'):
+                        raise ValueError('Invalid ladder summary')
+                    snapshot = {'id':fields['snapshot'], 'role':fields['role'], 'unique':unique,
+                                'slots':set(), 'prices':{}, 'aliases':{}, 'observed':defaultdict(int)}
+                elif event == 'LADDER_LEVEL':
+                    slot, index = int(row['level']), int(fields['index'])
+                    if (not snapshot or fields['snapshot'] != snapshot['id'] or fields['role'] != snapshot['role'] or
+                        not 0 <= slot < 17 or slot in snapshot['slots']):
+                        raise ValueError('Orphan or duplicate semantic ladder slot')
+                    snapshot['slots'].add(slot)
+                    label = 'C' if slot == 8 else f'L{8-slot}' if slot < 8 else f'H{slot-8}'
+                    if fields['label'] != label:
+                        raise ValueError('Incorrect semantic ladder label')
+                    if index == -1:
+                        if fields['price'] != 'NA' or fields['aliases'] != 'NA':
+                            raise ValueError('Invalid slot must not report a price')
+                    else:
+                        price, aliases = number(fields['price']), int(fields['aliases'])
+                        if not 0 <= index < snapshot['unique'] or price <= 0 or not 0 < aliases < (1<<17):
+                            raise ValueError('Invalid normalized ladder reference')
+                        if index in snapshot['prices'] and (price != snapshot['prices'][index] or aliases != snapshot['aliases'][index]):
+                            raise ValueError('Inconsistent aliased reference')
+                        snapshot['prices'][index] = price
+                        snapshot['aliases'][index] = aliases
+                        snapshot['observed'][index] |= 1<<slot
                 elif event == 'DEAL':
                     try:
                         deals[basket] += sum((number(fields[k]) for k in ('profit','commission','fee','swap')), Decimal(0))
@@ -69,6 +144,8 @@ def analyze(stream):
                 issue(f'Invalid row {rows}: {exc}')
     except csv.Error as exc:
         issue(f'CSV parse failure: {exc}')
+    finish_search()
+    finish_snapshot()
     if counts['RUN'] != 1 or counts['RUN_END'] != 1 or not end:
         issue('Missing or repeated RUN/RUN_END')
     for basket, net in closed.items():
@@ -79,7 +156,8 @@ def analyze(stream):
     return {'schema':schema, 'rows':rows, 'integrity_ok':not errors, 'errors':errors,
             'closed_baskets':len(closed), 'censored_baskets':len(censored),
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
-            'events':dict(counts), 'equity_drawdown':None}
+            'events':dict(counts), 'incomplete_searches':incomplete_searches,
+            'equity_drawdown':None, 'economic_qualified':False}
 
 
 def main():

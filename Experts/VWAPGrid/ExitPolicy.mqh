@@ -272,13 +272,29 @@ void VGAdaptiveExit(CVGExitProjection &projection,const VGPlan &plan,
   }
 
 
-// ADAPTIVE_17 uses only real favorable references and the full modeled
-// monetary floor. The old ADAPTIVE contract remains unchanged.
-enum VG_COST_QUALITY { VG_COST_UNAVAILABLE=0, VG_COST_PROVISIONAL=1, VG_COST_KNOWN=2 };
+// Distinguish an exhausted real ladder from a failed valuation.
+enum VG_TARGET_STATUS { VG_TARGET_UNAVAILABLE=0, VG_TARGET_NONE=1, VG_TARGET_READY=2 };
+VG_TARGET_STATUS VGExitTarget17(CVGExitProjection &projection,const VGPlan &plan,const int deepest,double &target)
+  {
+   target=EMPTY_VALUE;
+   const int origin=VGLevelIndex(plan,deepest),dir=(int)plan.direction;
+   if(origin<0 || origin>=plan.ladder.count || plan.ladder.count<2 || plan.ladder.count>VG_MAX_PIVOTS || (dir!=1 && dir!=-1))
+      return VG_TARGET_UNAVAILABLE;
+   for(int i=origin+dir;i>=0 && i<plan.ladder.count;i+=dir)
+     {
+      double net;
+      if(!projection.Net(plan.ladder.prices[i],net) || !VGValidNumber(net)) return VG_TARGET_UNAVAILABLE;
+      if(net>0.0) { target=plan.ladder.prices[i]; return VG_TARGET_READY; }
+     }
+   return VG_TARGET_NONE;
+  }
 
-void VGAdaptiveExit17(CVGExitProjection &projection,const VGPlan &plan,const int deepest,
-                      const VG_COST_QUALITY quality,const double percent,const VGExitMarket &m,
-                      const VGExitState &prior,VGExitDecision &out)
+// ADAPTIVE_17 uses only real favorable references and the full modeled
+// monetary floor. The caller caches the target on exposure/ledger changes.
+void VGAdaptiveExit17AtTarget(CVGExitProjection &projection,const VGPlan &plan,const int deepest,
+                              const VG_COST_QUALITY quality,const double percent,const VGExitMarket &m,
+                              const VGExitState &prior,const VG_TARGET_STATUS target_status,
+                              const double target,VGExitDecision &out)
   {
    ZeroMemory(out); out.next=prior;
    out.target=EMPTY_VALUE; out.current_net=EMPTY_VALUE; out.desired=EMPTY_VALUE;
@@ -290,8 +306,10 @@ void VGAdaptiveExit17(CVGExitProjection &projection,const VGPlan &plan,const int
       !VGValidNumber(percent) || percent<=0.0 || percent>=100.0 ||
       !VGValidNumber(m.tick_size) || m.tick_size<=0.0 ||
       !projection.Net(m.quote,out.current_net) || !VGValidNumber(out.current_net)) return;
-   const bool target_known=VGExitTarget(projection,plan,deepest,out.target);
-   const bool target_hit=target_known && (double)dir*(m.quote-out.target)>=0.0 && out.current_net>0.0;
+   if(target_status==VG_TARGET_UNAVAILABLE) return;
+   if(target_status==VG_TARGET_READY) out.target=target;
+   const bool target_hit=target_status==VG_TARGET_READY && VGValidNumber(target) &&
+                         (double)dir*(m.quote-target)>=0.0 && out.current_net>0.0;
    if(!prior.active && !target_hit) return;
    out.attempt=!prior.active && target_hit;
    if(quality==VG_COST_PROVISIONAL)
@@ -329,6 +347,16 @@ void VGAdaptiveExit17(CVGExitProjection &projection,const VGPlan &plan,const int
    out.advanced=true; out.changed=true;
    if(!prior.active)
      { out.activated=true; out.next.activation_ms=m.time_ms; out.next.route=money_wins ? VG_ACT_MONEY : VG_ACT_STRUCTURE; }
+  }
+
+// Public deterministic seam: compute target from the supplied projection.
+void VGAdaptiveExit17(CVGExitProjection &projection,const VGPlan &plan,const int deepest,
+                      const VG_COST_QUALITY quality,const double percent,const VGExitMarket &m,
+                      const VGExitState &prior,VGExitDecision &out)
+  {
+   double target=EMPTY_VALUE;
+   const VG_TARGET_STATUS status=(quality==VG_COST_UNAVAILABLE ? VG_TARGET_UNAVAILABLE : VGExitTarget17(projection,plan,deepest,target));
+   VGAdaptiveExit17AtTarget(projection,plan,deepest,quality,percent,m,prior,status,target,out);
   }
 
 #endif

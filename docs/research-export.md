@@ -65,3 +65,7 @@ Numeric NA means unavailable, not zero. No private raw exports or account-level 
 ### Consolidated operational input surface (#43)
 
 For new RECOVERY_EFFICIENT baskets, the existing COVERAGE_FIRST rule and true multi-entry preference are now assigned internally rather than exposed as public inputs. RUN still identifies the active rule/preference; schema 4 and all six diagnostic alternatives remain unchanged. Old preset selector input names are obsolete. Historical persisted baskets preserve their own rule/preference and frozen geometry. The ten-observation volatility fallback remains unchanged.
+
+## Schema 5 — Story #46
+
+The [new-engine contract](adaptive-17.md) describes the retained envelope, semantic ladder snapshots, search accounting and cost provenance. The streaming analyzer validates reported structure and reconciled closed ledger, not the completeness of economic evidence or actual equity drawdown. A native report, exact settings and untouched history remain necessary. No mandatory older-engine economic runs.

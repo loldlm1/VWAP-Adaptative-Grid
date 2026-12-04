@@ -51,6 +51,7 @@ class CVGDashboard
   {
 private:
    bool m_enabled,m_tester,m_minimized,m_dirty,m_details;
+   int m_panel_page,m_panel_pages;
    int m_panel_height,m_row_step,m_row_font,m_panel_width;
    string m_prefix,m_pref;
    int m_x,m_y,m_digits,m_segment,m_freeze_id;
@@ -321,8 +322,18 @@ private:
       if(basket.requested_policy==ADAPTIVE_17)
         {
          AddRow(rows,n,"Add control",basket.add_control);
+         AddRow(rows,n,"Cost quality",EnumToString(basket.cost_quality));
          AddRow(rows,n,"Reserve / ceiling",RiskAmount(basket.reserved_risk)+" / "+RiskAmount(basket.strategy_ceiling));
-         if(basket.active) AddRow(rows,n,"Plan / fills",IntegerToString(VGPlannedCount(basket.plan))+" / "+IntegerToString(basket.executed));
+         if(basket.active)
+           {
+            AddRow(rows,n,"Plan / fills",IntegerToString(VGPlannedCount(basket.plan))+" / "+IntegerToString(basket.executed));
+            if(m_details)
+              {
+               AddRow(rows,n,"Frozen RBR / NRD",RiskAmount(basket.geometry_rbr)+" / "+RiskAmount(basket.geometry_nrd));
+               AddRow(rows,n,"Frozen NSC / ASE",RiskAmount(basket.geometry_nsc)+" / "+RiskAmount(basket.geometry_ase));
+              }
+           }
+         else AddRow(rows,n,"Pivot volatility",basket.current_extended.classified ? "READY" : "WARMUP");
          return;
         }
       if(basket.requested_policy!=RECOVERY_EFFICIENT) return;
@@ -331,9 +342,7 @@ private:
       AddRow(rows,n,"Rule / multi",rule+" / "+(basket.prefer_multi_entry ? "YES" : "NO"));
       if(!basket.active)
         {
-         const double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
-         const bool ready=micro.valid && micro.observations>=10 && VGValidNumber(tick) &&
-                          tick>0.0 && VGValidNumber(micro.sigma) && micro.sigma>=tick;
+         const bool ready=basket.volatility_ready;
          AddRow(rows,n,"Volatility",ready ? "READY" : "WARMUP",ready ? VG_UI_POSITIVE : VG_UI_WARNING);
          return;
         }
@@ -386,10 +395,11 @@ private:
          Section(rows,n,"MARKET / DIAGNOSTICS");
          AddRow(rows,n,"Mode",account+" / HEDGING");
          AddRow(rows,n,"Macro / regime",DirectionName(direction)+" / "+regime_name,regime_color);
+         AddRow(rows,n,"Macro/Pivot/Micro",EnumToString(basket.macro_tf)+"/"+EnumToString(basket.pivot_tf)+"/"+EnumToString(basket.micro_tf));
          AddRow(rows,n,"VWAP Macro / Pivot",vwap);
          AddRow(rows,n,"KER / BW / P80",regime.known ?
             DoubleToString(regime.adverse_ker,2)+" / "+DoubleToString(regime.expansion,5)+" / "+DoubleToString(regime.p80,5) : "warming up");
-         AddRow(rows,n,"Cost estimate",basket.cost_known ? "ESTIMATED" : "PROVISIONAL",
+         AddRow(rows,n,"Cost estimate",basket.cost_quality==VG_COST_UNAVAILABLE ? "UNAVAILABLE" : (basket.cost_known ? "ESTIMATED" : "PROVISIONAL"),
                 basket.cost_known ? VG_UI_LABEL : VG_UI_WARNING);
          Section(rows,n,"PLAN / VALUATION");
          AddRow(rows,n,"Policy",PlanningName(basket));
@@ -430,6 +440,7 @@ private:
 
       Section(rows,n,"MARKET");
       AddRow(rows,n,"Profile",basket.profile_name);
+      AddRow(rows,n,"Macro/Pivot/Micro",StringSubstr(EnumToString(basket.macro_tf),7)+"/"+StringSubstr(EnumToString(basket.pivot_tf),7)+"/"+StringSubstr(EnumToString(basket.micro_tf),7));
       AddRow(rows,n,"Macro direction",DirectionName(direction),PanelDirection(direction));
       AddRow(rows,n,"Micro regime",regime_name,regime_color);
       AddRow(rows,n,"VWAP Macro / Pivot",vwap);
@@ -630,7 +641,7 @@ public:
       m_pref=StringFormat("VGvis_%I64d_%I64u_%I64u",AccountInfoInteger(ACCOUNT_LOGIN),magic,hash);
       // Terminal global variable names are limited to 63 characters.
       if(StringLen(m_pref)>58) m_pref=StringSubstr(m_pref,0,58);
-      m_x=12; m_y=24; m_minimized=false; m_details=false;
+      m_x=12; m_y=24; m_minimized=false; m_details=false; m_panel_page=0; m_panel_pages=1;
       m_panel_height=222; m_row_step=18; m_row_font=9; m_panel_width=350;
       if(!m_tester)
         {
@@ -695,7 +706,15 @@ public:
         {
          const string k=IntegerToString(i);
          if(i<ladder.count && !same)
-            Horizontal("current"+k,ladder.prices[i],"P"+IntegerToString(i+1),minute,VG_MUTED,1,STYLE_DOT);
+           {
+            string current="P"+IntegerToString(i+1);
+            string semantic="";
+            if(i<basket.current_extended.count && basket.current_extended.period==ladder.period)
+               for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
+                  if(basket.current_extended.slot_index[slot]==i) semantic+=(semantic=="" ? "" : "/")+VGExtendedLabel(slot);
+            if(semantic!="") current=semantic;
+            Horizontal("current"+k,ladder.prices[i],current,minute,VG_MUTED,1,STYLE_DOT);
+           }
          else { DeleteKey("current"+k); DeleteKey("current"+k+"_txt"); }
          if(basket.active && i<basket.plan.ladder.count)
            {
@@ -708,7 +727,7 @@ public:
             for(int level=1;level<=basket.plan.depth;level++)
                if(VGLevelIndex(basket.plan,level)==i)
                  {
-                  label="L"+IntegerToString(level);
+                  label=(basket.planning_policy==ADAPTIVE_17 ? "Entry " : "L")+IntegerToString(level);
                   const int bit=1<<(level-1);
                   if(!VGLevelSelected(basket.plan,level)) { label+=" EXCLUDED"; shade=VG_MUTED; }
                   else if((basket.filled_mask&bit)!=0) { label+=" FILLED"; shade=DirectionColor(basket.plan.direction); }
@@ -722,7 +741,7 @@ public:
            }
          else { DeleteKey("frozen"+k); DeleteKey("frozen"+k+"_txt"); }
         }
-      const string estimate=(basket.cost_known ? " est. " : " provisional ");
+      const string estimate=(basket.cost_quality==VG_COST_UNAVAILABLE ? " unavailable " : (basket.cost_known ? " est. " : " provisional "));
       Horizontal("be",basket.be_valid ? basket.be : EMPTY_VALUE,"BE"+estimate+Money(basket.be_net),minute,VG_HIGHLIGHT,2,STYLE_SOLID);
       const bool adaptive=(basket.exit_policy==ADAPTIVE);
       Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,
@@ -740,16 +759,20 @@ public:
       const int available=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS);
       m_row_step=(int)MathMax(14,MathMin(18,(available-66)/MathMax(1,count)));
       m_row_font=(m_row_step<17 ? 8 : 9);
-      count=(int)MathMin(count,MathMax(1,(available-66)/m_row_step));
+      const int capacity=(int)MathMax(1,(available-66)/m_row_step);
+      m_panel_pages=(int)MathMax(1,(count+capacity-1)/capacity);
+      m_panel_page=(int)MathMin(m_panel_page,m_panel_pages-1);
+      const int first=m_panel_page*capacity;
+      count=(int)MathMin(count-first,capacity);
       m_panel_height=66+count*m_row_step;
       Clamp();
       Box("panel",m_x,m_y,m_panel_width,PanelHeight(),VG_UI_SURFACE);
       Box("header",m_x+1,m_y+1,m_panel_width-70,23,VG_UI_HEADER,true);
-      Label("title",m_x+10,m_y+5,(m_panel_width<300 ? "VWAP GRID 0.5.0" : "VWAP ADAPTIVE GRID  |  v0.5.0"),VG_UI_SECTION,10);
+      Label("title",m_x+10,m_y+5,(m_panel_pages>1 ? "VG 0.5.0" : (m_panel_width<300 ? "VWAP GRID 0.5.0" : "VWAP ADAPTIVE GRID  |  v0.5.0")),VG_UI_SECTION,10);
       PanelButton("toggle",m_panel_width-26,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {
-         DeleteKey("details");
+         DeleteKey("details"); DeleteKey("page");
          for(int i=0;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          DeleteKey("status"); DeleteKey("signal");
@@ -757,7 +780,9 @@ public:
       else
         {
          PanelButton("details",m_panel_width-67,39,m_details ? "Main" : "Info");
-         for(int i=0;i<count;i++) PaintRow(i,rows[i]);
+         if(m_panel_pages>1) PanelButton("page",m_panel_width-109,40,IntegerToString(m_panel_page+1)+"/"+IntegerToString(m_panel_pages));
+         else DeleteKey("page");
+         for(int i=0;i<count;i++) PaintRow(i,rows[first+i]);
          for(int i=count;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          const bool urgent=basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
@@ -782,9 +807,14 @@ public:
         }
       else if(id==CHARTEVENT_OBJECT_CLICK && object==Name("details") && !m_minimized)
         {
-         m_details=!m_details;
+         m_details=!m_details; m_panel_page=0;
          ObjectSetInteger(0,object,OBJPROP_STATE,false);
          m_last_refresh=0;
+        }
+      else if(id==CHARTEVENT_OBJECT_CLICK && object==Name("page") && !m_minimized)
+        {
+         m_panel_page=(m_panel_page+1)%m_panel_pages;
+         ObjectSetInteger(0,object,OBJPROP_STATE,false); m_last_refresh=0;
         }
       else if(id==CHARTEVENT_OBJECT_DRAG && object==Name("header"))
         {

@@ -253,6 +253,9 @@ struct VGBasketRecord
    bool custom_profile,recovery_only,reservation_known;
    double reserved_risk;
    VGExtendedLadder extended;
+   VG_COST_QUALITY initial_cost_quality;
+   double pending_volume,pending_price; // durable pre-send intent, only required for ADAPTIVE_17
+   double entry_deviation;
   };
 
 // Validate the durable record before it is allowed to control positions.
@@ -494,14 +497,45 @@ bool VGValidateBasketRecord(const VGBasketRecord &stored)
             !stored.reservation_known || stored.reserved_risk<stored.initial_risk || !stored.extended.classified ||
             stored.extended.count!=stored.plan.ladder.count || stored.extended.count<2 || stored.extended.count>VG_MAX_PIVOTS ||
             stored.profile<0 || stored.profile>1 || stored.geometry_entry_cap<1 || stored.geometry_entry_cap>8 ||
-            stored.geometry_invalidation_offset<1 || !stored.initial_cost_known || !stored.geometry_metrics_known ||
+            stored.geometry_invalidation_offset<1 || !stored.geometry_metrics_known ||
+            !VGValidNumber(stored.entry_deviation) || stored.entry_deviation<=0.0 ||
+            (stored.initial_cost_quality!=VG_COST_KNOWN && stored.initial_cost_quality!=VG_COST_PROVISIONAL) ||
+            stored.initial_cost_known!=(stored.initial_cost_quality==VG_COST_KNOWN) ||
+            (stored.pending_level>0 && (!VGValidNumber(stored.pending_volume) || stored.pending_volume<=0.0 ||
+                                      !VGValidNumber(stored.pending_price) || stored.pending_price<=0.0)) ||
+            !VGValidNumber(stored.geometry_rbr) || stored.geometry_rbr<0.0 ||
+            !VGValidNumber(stored.geometry_nrd) || stored.geometry_nrd<0.0 ||
+            !VGValidNumber(stored.geometry_nsc) || stored.geometry_nsc<0.0 ||
+            !VGValidNumber(stored.geometry_peak_lots) || stored.geometry_peak_lots<=0.0 ||
+            (VGPlannedCount(stored.plan)==1 ? stored.geometry_ase!=EMPTY_VALUE :
+             (!VGValidNumber(stored.geometry_ase) || stored.geometry_ase<0.0)) ||
             !VGValidNumber(stored.planning_sigma) || stored.planning_sigma<=0.0 ||
             stored.extended.sigma!=stored.planning_sigma || stored.extended.period!=stored.plan.ladder.period ||
             stored.extended.source!=stored.plan.ladder.source || stored.plan.selected_mask==0 ||
             VGPlannedCount(stored.plan)>stored.geometry_entry_cap ||
             (int)stored.plan.direction*(VGLevelIndex(stored.plan,stored.plan.depth)-stored.plan.invalidation_index)!=stored.geometry_invalidation_offset ||
             (stored.recovery_only && stored.pending_level>0 && stored.deepest>0 && stored.pending_level>stored.deepest)) return false;
-         for(int i=0;i<stored.extended.count;i++) if(stored.extended.prices[i]!=stored.plan.ladder.prices[i]) return false;
+         if(!VGValidNumber(stored.extended.tick_size) || stored.extended.tick_size<=0.0 ||
+            !VGValidNumber(stored.extended.vwap) || stored.extended.vwap<=0.0 ||
+            stored.extended.sigma<stored.extended.tick_size) return false;
+         int aliases[VG_EXTENDED_SLOTS]; ArrayInitialize(aliases,0);
+         for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
+           {
+            const int index=stored.extended.slot_index[slot];
+            if(index < -1 || index>=stored.extended.count) return false;
+            if(index>=0) aliases[index]|=1<<slot;
+           }
+         const double lower=stored.extended.vwap-stored.entry_deviation*stored.extended.sigma;
+         const double upper=stored.extended.vwap+stored.entry_deviation*stored.extended.sigma;
+         for(int i=0;i<stored.extended.count;i++)
+           {
+            if(!VGValidNumber(stored.extended.prices[i]) || stored.extended.prices[i]<=0.0 ||
+               (i>0 && stored.extended.prices[i]<=stored.extended.prices[i-1]) ||
+               stored.extended.prices[i]!=stored.plan.ladder.prices[i] || aliases[i]==0 ||
+               aliases[i]!=stored.extended.alias_mask[i] || stored.extended.depth[i]<VG_NEAR || stored.extended.depth[i]>VG_FAR ||
+               stored.extended.buy_zone[i]!=VGExtendedZone(VG_BUY,stored.extended.prices[i],stored.extended.vwap,lower,upper) ||
+               stored.extended.sell_zone[i]!=VGExtendedZone(VG_SELL,stored.extended.prices[i],stored.extended.vwap,lower,upper)) return false;
+           }
          const int eligible=VGExtendedEligibleMask(stored.extended,stored.plan.direction);
          for(int level=1;level<=stored.plan.depth;level++)
            {

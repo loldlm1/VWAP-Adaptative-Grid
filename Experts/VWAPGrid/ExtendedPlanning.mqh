@@ -42,9 +42,22 @@ bool VGBuildExtendedPlan(const VGExtendedLadder &ladder,const VGEntrySignal &sig
 struct VGExtendedSearchReport
   {
    int expected,evaluated,pruned,unvisited,feasible,frontier_count;
+   long paths_expected,paths_visited,paths_valued;
+   int rejected_budget,rejected_constraint,rejected_unknown,reasons,other_rejections;
+   string reject_reason[32];
+   int reject_count[32];
    bool complete;
    string reason;
   };
+
+void VGExtendedRejectReason(VGExtendedSearchReport &report,const string reason)
+  {
+   for(int i=0;i<report.reasons;i++)
+      if(report.reject_reason[i]==reason) { report.reject_count[i]++; return; }
+   if(report.reasons>=32) { report.other_rejections++; return; }
+   const int i=report.reasons++;
+   report.reject_reason[i]=reason; report.reject_count[i]=1;
+  }
 
 // Count is not a Pareto objective. ASE is compared only between multis.
 bool VGExtendedDominates(const VGPlanResult &a,const VGPlanResult &b,const bool spacing)
@@ -121,20 +134,24 @@ bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &con
      {
       if((mask&~eligible)!=0 || VGCountLevels(mask)>config.max_grid_entries) continue;
       VGPlan plan;
-      if(!VGBuildExtendedPlan(ladder,signal,config,mask,plan)) { report.pruned++; continue; }
+      if(!VGBuildExtendedPlan(ladder,signal,config,mask,plan)) { report.pruned++; VGExtendedRejectReason(report,"STRUCTURAL_MASK_INFEASIBLE"); continue; }
       VGPlanResult candidate;
       const bool valid=VGEvaluatePlan(market,c,plan,1,budget,true,candidate);
       report.evaluated++;
+      report.paths_expected+=candidate.expected; report.paths_visited+=candidate.visited; report.paths_valued+=candidate.valued;
       if(!valid)
         {
-         if(candidate.status==VG_PLAN_BUDGET || candidate.status==VG_PLAN_CONSTRAINT) continue;
+         VGExtendedRejectReason(report,candidate.reason);
+         if(candidate.status==VG_PLAN_BUDGET) { report.rejected_budget++; continue; }
+         if(candidate.status==VG_PLAN_CONSTRAINT) { report.rejected_constraint++; continue; }
+         report.rejected_unknown++;
          report.reason=candidate.reason;
          report.unvisited=report.expected-report.evaluated-report.pruned;
          ArrayResize(frontier,0); return false;
         }
       if(!VGExtendedComparable(candidate))
         {
-         report.reason="INCOMPLETE_METRICS";
+         report.reason="INCOMPLETE_METRICS"; report.rejected_unknown++; VGExtendedRejectReason(report,report.reason);
          report.unvisited=report.expected-report.evaluated-report.pruned;
          ArrayResize(frontier,0); return false;
         }

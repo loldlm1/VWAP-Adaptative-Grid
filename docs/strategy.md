@@ -94,3 +94,7 @@ No runtime AI, news/calendar filter, multi-symbol portfolio engine, arbitrary ma
 ## 11. Research amendment (T08 / #10)
 
 Owner-approved optional diagnostics, without changing trading rules. See [research export](research-export.md) for schema, limitations and native parity requirements. The prior 144 strategy combinations remain unchanged.
+
+## v0.5.0 superseding contract
+
+Story #46 and [ADAPTIVE_17](adaptive-17.md) supersede earlier default, ladder, entry, sizing, exit and research policies where explicitly changed. Legacy paths remain as specified; no economic superiority claim follows from implementation.

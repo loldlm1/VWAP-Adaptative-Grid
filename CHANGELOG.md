@@ -4,7 +4,7 @@
 
 - Story #46: explicit profile resolution and extended Camarilla geometry, deterministic subset planning, budget/reservation and recovery/protection changes.
 - Extend state migration and research schema; add a preset migration CLI and research integrity analyzer; retain one cumulative native runner.
-- Native evidence, complete compatibility/lifecycle/visual integration, final activation and independent review remain pending. The new policy is disabled until those development gaps are resolved. Existing v0.4.0 historical acceptance is not evidence for this candidate.
+- Activate approved profile, ADAPTIVE_17, adaptive exit and risk defaults in the research candidate; fail closed on missing cost evidence. Add scoped tester-only cost evidence, preserved risk reservation, pre-send recheck, and extended telemetry integrity diagnostics. Native compilation, behavior, migration, visual and performance evidence and independent review remain pending. Existing v0.4.0 acceptance is not candidate evidence.
 
 
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)

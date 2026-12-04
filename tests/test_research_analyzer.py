@@ -32,3 +32,32 @@ class ResearchTests(unittest.TestCase):
         report = analyze(export([(0,'RUN','schema=5'),(1,'DEAL','profit=NA;commission=0;fee=0;swap=0'),(1,'BASKET_CLOSED','net=10')]))
         self.assertFalse(report['integrity_ok'])
         self.assertIsNone(report['realized_net'])
+
+    def test_duplicate_numeric_detail_rejected(self):
+        report = analyze(export([(0,'RUN','schema=5'), (1,'DEAL','profit=10;profit=100;commission=0;fee=0;swap=0'),
+                                 (1,'BASKET_CLOSED','net=100'), (0,'RUN_END','complete=1;rows=4')]))
+        self.assertFalse(report['integrity_ok'])
+
+    def test_search_accounting_and_selection(self):
+        rows = [(0,'RUN','schema=5'), (0,'ADAPTIVE17_SEARCH','opportunity=2;expected=4;evaluated=3;pruned=1;unvisited=0;feasible=2;frontier=1;complete=1'),
+                (0,'ADAPTIVE17_FRONTIER','opportunity=2;mask=3;loss=10;peak_lots=0.02;rbr=1;nrd=2;nsc=3;ase=0.5'),
+                (7,'GEOMETRY_SELECTED','opportunity=2;effective=ADAPTIVE_17;mask=3'), (0,'RUN_END','complete=1;rows=5')]
+        self.assertTrue(analyze(export(rows))['integrity_ok'])
+        rows[3] = (7,'GEOMETRY_SELECTED','opportunity=2;effective=ADAPTIVE_17;mask=5')
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+        rows[1] = (0,'ADAPTIVE17_SEARCH','opportunity=2;expected=9;evaluated=3;pruned=1;unvisited=0;feasible=2;frontier=1;complete=1')
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
+    def test_truncated_ladder_snapshot(self):
+        rows = [(0,'RUN','schema=5'), (0,'LADDER_SNAPSHOT','snapshot=1;role=current;unique=0;classified=0')]
+        rows.extend((0,'LADDER_LEVEL',f'snapshot=1;role=current;label={"C" if i==8 else "L"+str(8-i) if i<8 else "H"+str(i-8)};index=-1;price=NA;aliases=NA') for i in range(17))
+        stream = export(rows + [(0,'RUN_END','complete=1;rows=20')])
+        # Populate the actual semantic slot column, not the generic test helper's zero.
+        values = list(csv.reader(stream)); stream = io.StringIO(); writer = csv.writer(stream)
+        for i, row in enumerate(values):
+            if i>=3 and i<=19: row[4] = str(i-3)
+            writer.writerow(row)
+        stream.seek(0)
+        self.assertTrue(analyze(stream)['integrity_ok'])
+        rows.pop(); stream = export(rows + [(0,'RUN_END','complete=1;rows=19')])
+        self.assertFalse(analyze(stream)['integrity_ok'])

@@ -5,6 +5,15 @@
 string VGRNum(const double value)
   { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
 
+// Encode separators in externally supplied detail values; CSV quoting is separate.
+string VGRKV(const string value)
+  {
+   string escaped=value;
+   StringReplace(escaped,"%","%25"); StringReplace(escaped,";","%3B");
+   StringReplace(escaped,"=","%3D"); StringReplace(escaped,"\r","%0D"); StringReplace(escaped,"\n","%0A");
+   return escaped;
+  }
+
 string VGRField(const string value)
   {
    string escaped=value;
@@ -161,7 +170,8 @@ public:
 
    void Init(const bool enabled,const string symbol,const VGConfig &c)
      {
-      if(!enabled || MQLInfoInteger(MQL_OPTIMIZATION)) return;
+      if(!enabled) return;
+      if(MQLInfoInteger(MQL_OPTIMIZATION)) { Print("VG RESEARCH: detailed CSV suppressed in optimization"); return; }
       m_symbol=symbol;
       string safe=symbol;
       StringReplace(safe,"/","_"); StringReplace(safe,"\\","_");
@@ -181,7 +191,7 @@ public:
       ArrayResize(m_shadows,0); m_shadow_attempt=0;
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
       Event("RUN",0,0,StringFormat("schema=5;version=0.5.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
-                  symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
+                  VGRKV(symbol),VGRKV(AccountInfoString(ACCOUNT_CURRENCY)),(int)MQLInfoInteger(MQL_TESTER),
                   EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
                   EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
                   VGRNum(c.initial_lot),c.max_levels,c.fixed_tp_max,c.recovery_offset,c.trailing_offset,
@@ -200,7 +210,8 @@ public:
                   (c.planning_policy==RECOVERY_EFFICIENT ? IntegerToString((int)c.prefer_multi_entry) : "NA")));
       Event("RUN_CONFIG",0,0,"run_id="+stamp+";source_sha=NA;terminal_build="+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD))+
             ";profile="+EnumToString(c.profile)+";custom="+IntegerToString((int)c.custom_profile)+
-            ";entry_cap="+IntegerToString(c.max_grid_entries)+";strategy_risk_percent="+VGRNum(c.account_risk_percent));
+            ";entry_cap="+IntegerToString(c.max_grid_entries)+";strategy_risk_percent="+VGRNum(c.account_risk_percent)+
+            ";tester_model=NA;tester_dates=NA;tick_history_id=NA;broker_cost_provenance=see_COST_MODEL_and_native_report");
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 

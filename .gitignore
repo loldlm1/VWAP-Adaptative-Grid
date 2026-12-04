@@ -24,3 +24,6 @@ reports/
 
 # Private diagnostic exports
 VWAPGrid_Research_*.csv
+
+# Private broker cost evidence
+VWAPGrid_CostEvidence.txt

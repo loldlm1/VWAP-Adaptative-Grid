@@ -354,7 +354,7 @@ void ExitPolicyStateScenarios()
    ZeroMemory(c);
    c.macro_tf=PERIOD_D1; c.pivot_tf=PERIOD_H1; c.micro_tf=PERIOD_M3;
    c.pivot_type=Camarilla; c.entry_mode=BANDS; c.deviation=2.0;
-   c.max_levels=6; c.recovery_offset=2; c.trailing_offset=1; c.invalidation_offset=1; c.magic=1;
+   c.max_levels=6; c.recovery_offset=2; c.trailing_offset=1; c.invalidation_offset=1; c.magic=1; c.account_risk_percent=4.0;
    string reason;
    c.exit_policy=STRUCTURAL; c.profit_lock_percent=0.0;
    Check(VGValidateConfig(c,reason),"Structural ignores inactive lock percent");
@@ -1035,6 +1035,26 @@ void ExtendedExitScenarios()
          "Real structural trailing stops at last reference while money lock can progress");
   }
 
+void CostEvidenceScenarios()
+  {
+   VGCostEvidence e;
+   double rate;
+   Check(VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;2.5;3.75;fixture",e) &&
+         VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",100,rate) && rate==3.75,
+         "Scoped explicit cost evidence uses conservative per-side estimate at valid start");
+   Check(!VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",99,rate) &&
+         !VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",300,rate) &&
+         !VGCostEvidenceRate(e,"XAUUSD","OtherServer","USD",200,rate) &&
+         !VGCostEvidenceRate(e,"XAUUSD","TestServer","EUR",200,rate),
+         "Evidence is neither future-dated, expired nor transferable across scopes");
+   Check(!VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;101;0;0;fixture",e) &&
+         !VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;bad;0;fixture",e),
+         "Invalid evidence does not fabricate a zero cost");
+   Check(VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;0;0;explicit-zero-fixture",e) &&
+         VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",200,rate) && rate==0.0,
+         "Explicit scoped zero charge differs from missing evidence");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
@@ -1042,6 +1062,7 @@ int VGRunFoundationTests()
    ExtendedGeometryScenarios();
    ExtendedPlanningScenarios();
    ExtendedExitScenarios();
+   CostEvidenceScenarios();
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();

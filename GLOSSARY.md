@@ -100,3 +100,11 @@
 
 - **Deepest planned structural index:** Greatest original adverse ladder index included in the frozen entry geometry, independent of its planned entry count.
 - **Geometry counterfactual:** Alternative selection from the same observed opportunity under another geometry-selection rule or accumulation preference; not a simulated trading outcome.
+
+## v0.5.0 additions (Story #46)
+
+- **ADAPTIVE_17:** the complete deterministic 1–8 entry selection from the frozen extended Camarilla geometry, with no mandatory multi-entry preference.
+- **Depth class / retracement zone:** direction-independent distance rank versus direction-specific shallow, moderate and deep eligibility; never a quota.
+- **Strategy reservation:** full modeled frozen-plan loss reserved before sending, reconciled once against owned exposure and unresolved requests.
+- **PAUSE_ADDS / RECOVERY_ONLY:** temporary fresh-crossing gate versus sticky no-more-additions; distinct from operational RECOVERY REQUIRED.
+- **Cost quality:** KNOWN modeled history, PROVISIONAL usable scoped estimate, or UNAVAILABLE; none guarantees actual net.

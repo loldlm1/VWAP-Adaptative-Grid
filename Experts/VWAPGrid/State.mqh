@@ -132,8 +132,8 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
       reason="Standard_Deviation must be positive";
    else if(!VGValidNumber(c.initial_lot) || c.initial_lot<0.0)
       reason="Initial_Lot must be nonnegative";
-   else if(c.max_levels<1 || c.fixed_tp_max<0 || c.recovery_offset<1 ||
-           c.trailing_offset<1 || c.invalidation_offset<1)
+   else if(c.recovery_offset<1 || c.invalidation_offset<1 ||
+           (c.planning_policy!=ADAPTIVE_17 && (c.max_levels<1 || c.fixed_tp_max<0 || c.trailing_offset<1)))
       reason="Invalid depth or offsets";
    else if(!VGValidNumber(c.loss_cap) || c.loss_cap<0.0 || c.magic==0)
       reason="Invalid loss cap or Magic_Number";
@@ -142,10 +142,11 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
    else if(c.exit_policy==ADAPTIVE && (!VGValidNumber(c.profit_lock_percent) ||
            c.profit_lock_percent<=0.0 || c.profit_lock_percent>=100.0))
       reason="Profit_Lock_Percent must be strictly between 0 and 100";
+   else if(!VGValidNumber(c.account_risk_percent) || c.account_risk_percent<=0.0 || c.account_risk_percent>=100.0)
+      reason="Account_Risk_Percent must be strictly between 0 and 100";
    else if(c.planning_policy==ADAPTIVE_17 &&
            (c.pivot_type!=Camarilla || c.exit_policy!=ADAPTIVE ||
-            c.max_grid_entries<1 || c.max_grid_entries>8 ||
-            !VGValidNumber(c.account_risk_percent) || c.account_risk_percent<=0.0 || c.account_risk_percent>=100.0 ||
+            c.max_grid_entries<1 || c.max_grid_entries>8 || c.recovery_offset>16 || c.invalidation_offset>16 ||
             !VGValidNumber(c.grid_risk_percent) || c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))
       reason="Invalid ADAPTIVE_17 configuration";
    else if(c.planning_policy!=LEGACY_PLAN && c.planning_policy!=ADAPTIVE_17 && !VGNormalizedPolicy(c.planning_policy))

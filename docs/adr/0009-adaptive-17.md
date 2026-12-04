@@ -1,0 +1,5 @@
+# ADR 0009 — ADAPTIVE_17 and standalone research
+
+Status: owner-approved requirements in Story #46, implementation and native evidence pending.
+
+Retain the modular EA, one cumulative runner, and one authoritative instance. Extend Camarilla to 17 semantic slots; select at most eight real entry levels by complete risk-feasible Pareto search. Freeze geometry and basket budget, reserve before sending, and distinguish temporary pause from sticky recovery-only. Use nearest positive-net real recovery references and monotonic protection. Keep historical serialized layouts, explicit preset migration and legacy policies. Schema 8 / CSV schema 5 preserve provenance and uncertainty. Use the existing symmetric cost projection with a conservative larger observed per-side charge; a scoped optional tester-only evidence file solves cold-start valuation without inventing costs or adding a public input. The evidence mechanism requires actual private broker provenance. See [contract](../adaptive-17.md). Supersede historical economic comparator matrices only for this Story; no old-engine mandatory reruns, no qualification by implementation alone.
