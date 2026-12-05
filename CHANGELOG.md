@@ -10,6 +10,8 @@
 
 - #59: adaptive commission/fee learning by entry and exit, explicit provisional cold start with minimum-volume singleton, no tariff prerequisite, unchanged hard protection and risk checks; reject invalid history, count paid ledger charges once. Add cost-quality and search-scope telemetry and backward-compatible parser checks. Native amendment checks pending.
 
+- #60: compact operational Main with secondary Info, selected-entry count, distinct estimated broker lock and background chart overlays; prioritize selected entries and protective levels without changing prices or decisions. Native visual and trade parity pending.
+
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 
 - #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).
