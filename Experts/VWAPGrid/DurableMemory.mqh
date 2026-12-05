@@ -120,13 +120,13 @@ bool VGReadMemoryEnvelope(const string path,const int flags,const VGMemorySeal &
    if(header.count<0 || header.count>VG_MEMORY_CAPACITY || size!=seal.length ||
       size!=sizeof(header)+sizeof(stored)+sizeof(proof)+(ulong)header.count*sizeof(VGStructuralCorridor) ||
       !VGMemoryDigest(path,flags,0,size,digest) || digest!=seal.digest) return false;
-   const int input=FileOpen(path,FILE_BIN|FILE_READ|flags);
-   if(input==INVALID_HANDLE) return false;
+   const int read_handle=FileOpen(path,FILE_BIN|FILE_READ|flags);
+   if(read_handle==INVALID_HANDLE) return false;
    ZeroMemory(memory); ZeroMemory(proof);
    memory.count=header.count; memory.last_identity=header.last_identity; memory.last_handoff=header.last_handoff;
-   ok=FileSeek(input,sizeof(header)+sizeof(stored),SEEK_SET) && FileReadStruct(input,proof)==sizeof(proof);
-   for(int i=0;ok && i<memory.count;i++) ok=FileReadStruct(input,memory.records[i])==sizeof(VGStructuralCorridor);
-   FileClose(input);
+   ok=FileSeek(read_handle,sizeof(header)+sizeof(stored),SEEK_SET) && FileReadStruct(read_handle,proof)==sizeof(proof);
+   for(int i=0;ok && i<memory.count;i++) ok=FileReadStruct(read_handle,memory.records[i])==sizeof(VGStructuralCorridor);
+   FileClose(read_handle);
    return ok && VGValidateMemoryPayload(record,memory,proof);
   }
 
