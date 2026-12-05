@@ -25,10 +25,18 @@ void VGResolvePanel(const int chart_w,const int chart_h,const int x,const int y,
 
 struct VGLabelPosition { int x,y; bool visible; };
 
-// Use the side with most room. Where the panel crosses that column, omit its
-// rows. The panel's price list remains available even when the chart is full.
+enum VGLabelPriority { VG_LABEL_NEUTRAL, VG_LABEL_SELECTED_ENTRY, VG_LABEL_PROTECTION };
+
+struct VGLabelAnchor
+  {
+   int y;
+   VGLabelPriority priority;
+  };
+
+// Keep the highest-priority captions that fit, then place them in stable Y order.
+// The panel's price list remains available even when the chart is full.
 void VGPlacePriceLabels(const int chart_w,const int chart_h,const VGPanelLayout &panel,
-                        const int &anchors[],const int label_w,const int label_h,
+                        const VGLabelAnchor &anchors[],const int label_w,const int label_h,
                         VGLabelPosition &placed[])
   {
    const int n=ArraySize(anchors);
@@ -45,21 +53,33 @@ void VGPlacePriceLabels(const int chart_w,const int chart_h,const VGPanelLayout 
    for(int y=0;y+label_h<=chart_h;y+=label_h)
       if(!crosses || y+label_h<=panel.y || y>=panel.y+panel.height)
          slots[free_rows++]=y;
+   int remaining[3]={0,0,0};
    for(int i=0;i<n;i++)
      {
-      if(anchors[i]<0 || anchors[i]>=chart_h) continue;
+      if(anchors[i].y<0 || anchors[i].y>=chart_h) continue;
       int j=visible;
-      while(j>0 && anchors[order[j-1]]>anchors[i]) { order[j]=order[j-1]; j--; }
+      while(j>0 && anchors[order[j-1]].y>anchors[i].y) { order[j]=order[j-1]; j--; }
       order[j]=i; visible++;
+      remaining[anchors[i].priority]++;
      }
-   int next=0;
-   const int count=MathMin(free_rows,visible);
-   for(int j=0;j<count;j++)
+   int count=0;
+   for(int priority=VG_LABEL_PROTECTION;priority>=VG_LABEL_NEUTRAL;priority--)
      {
-      const int i=order[j],last=free_rows-(count-j);
-      const int target=anchors[i]-label_h/2;
+      remaining[priority]=MathMin(remaining[priority],free_rows-count);
+      count+=remaining[priority];
+     }
+   int next=0,drawn=0;
+   for(int j=0;j<visible && drawn<count;j++)
+     {
+      const int i=order[j];
+      const VGLabelPriority priority=anchors[i].priority;
+      if(remaining[priority]==0) continue;
+      remaining[priority]--;
+      const int last=free_rows-(count-drawn);
+      const int target=anchors[i].y-label_h/2;
       while(next<last && MathAbs(slots[next+1]-target)<MathAbs(slots[next]-target)) next++;
       placed[i].x=x; placed[i].y=slots[next++]; placed[i].visible=true;
+      drawn++;
      }
   }
 

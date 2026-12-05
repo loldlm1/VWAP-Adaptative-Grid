@@ -10,6 +10,12 @@
 #include "StructuralClosure.mqh"
 #include "OperationalState.mqh"
 
+struct VGProfileView
+  {
+   string name;
+   ENUM_TIMEFRAMES macro_tf,pivot_tf,micro_tf;
+  };
+
 struct VGBasketView
   {
    bool active,net_known,cost_known,trailing_armed,profit_active;
@@ -18,8 +24,8 @@ struct VGBasketView
    VGExtendedLadder current_extended;
    double reserved_risk,strategy_ceiling;
    VGExtendedLadder extended;
-   ENUM_TIMEFRAMES macro_tf,pivot_tf,micro_tf;
-   string profile_name,add_control;
+   VGProfileView current_profile,frozen_profile;
+   string add_control;
    bool memory_ready;
    int memory_buy,memory_sell;
    double memory_buy_i,memory_buy_r,memory_sell_i,memory_sell_r;
@@ -45,6 +51,20 @@ struct VGBasketView
    string status;
    bool status_urgent;
   };
+
+void VGProjectBasketProfiles(const VGConfig &config,const VGBasketRecord &record,VGBasketView &out)
+  {
+   out.current_profile.name=EnumToString(config.profile)+(config.custom_profile ? " CUSTOM" : "");
+   out.current_profile.macro_tf=config.macro_tf;
+   out.current_profile.pivot_tf=config.pivot_tf;
+   out.current_profile.micro_tf=config.micro_tf;
+   if(!out.active) return;
+   out.frozen_profile.name=record.profile<0 ? "LEGACY CUSTOM" :
+      EnumToString((VG_TIMEFRAME_PROFILE)record.profile)+(record.custom_profile ? " CUSTOM" : "");
+   out.frozen_profile.macro_tf=record.macro_tf;
+   out.frozen_profile.pivot_tf=record.pivot_tf;
+   out.frozen_profile.micro_tf=record.micro_tf;
+  }
 
 class CVGBasketEngine
   {
@@ -2648,8 +2668,6 @@ public:
       out.status_urgent=operational=="RECOVERY_REQUIRED" || operational=="CLOSING" ||
                         operational=="RISK_OVERRUN" || operational=="RECONCILING";
       out.cost_known=m_cost_known; out.cost_quality=m_cost_quality;
-      out.macro_tf=m_config.macro_tf; out.pivot_tf=m_config.pivot_tf; out.micro_tf=m_config.micro_tf;
-      out.profile_name=EnumToString(m_config.profile)+(m_config.custom_profile ? " CUSTOM" : "");
       out.reservation_known=m_record.reservation_known;
       out.reserved_risk=m_record.reservation_known ? m_record.reserved_risk : EMPTY_VALUE;
       if(!StrategyCeiling(out.strategy_ceiling)) out.strategy_ceiling=EMPTY_VALUE;
@@ -2677,6 +2695,7 @@ public:
       out.protection.shortfall=EMPTY_VALUE;
       out.active=m_record.phase!=VG_FLAT && m_record.plan.depth>0 &&
                  m_record.plan.ladder.count>=2;
+      VGProjectBasketProfiles(m_config,m_record,out);
       out.be=EMPTY_VALUE; out.tp=EMPTY_VALUE; out.trail=EMPTY_VALUE;
       out.invalidation=EMPTY_VALUE;
       out.be_net=EMPTY_VALUE; out.tp_net=EMPTY_VALUE;
@@ -2684,8 +2703,6 @@ public:
       if(!out.active) return;
       out.plan=m_record.plan;
       out.structural_max=m_record.structural_max;
-      if(m_record.profile<0) out.profile_name="LEGACY CUSTOM";
-      else out.profile_name=EnumToString((VG_TIMEFRAME_PROFILE)m_record.profile)+(m_record.custom_profile ? " CUSTOM" : "");
       out.initial_risk=(m_record.initial_risk_known ? m_record.initial_risk : EMPTY_VALUE);
       if(out.requested_policy==RECOVERY_EFFICIENT || out.requested_policy==ADAPTIVE_17)
         {

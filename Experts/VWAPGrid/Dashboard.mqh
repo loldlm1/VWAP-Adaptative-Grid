@@ -54,7 +54,47 @@ struct VGPriceCaption
    double price;
    color shade;
    bool show;
+   VGLabelPriority priority;
   };
+
+struct VGEntryCaption
+  {
+   string label;
+   color shade;
+   int width;
+   ENUM_LINE_STYLE style;
+   VGLabelPriority priority;
+  };
+
+void VGProjectFrozenEntryCaption(const VGBasketView &basket,const int pivot,VGEntryCaption &out)
+  {
+   out.label=""; out.shade=VG_MUTED; out.width=1; out.style=STYLE_DOT;
+   out.priority=VG_LABEL_NEUTRAL;
+   for(int level=1;level<=basket.plan.depth;level++)
+     {
+      if(VGLevelIndex(basket.plan,level)!=pivot) continue;
+      const string entry="E"+IntegerToString(level);
+      const int bit=1<<(level-1);
+      const bool selected=VGLevelSelected(basket.plan,level);
+      if(selected) out.priority=VG_LABEL_SELECTED_ENTRY;
+      if(!selected) out.label=entry+" excluded";
+      else if((basket.filled_mask&bit)!=0)
+        {
+         out.label=entry+" filled";
+         out.shade=basket.plan.direction==VG_BUY ? VG_BUY_COLOR : (basket.plan.direction==VG_SELL ? VG_SELL_COLOR : VG_MUTED);
+         out.width=2; out.style=STYLE_SOLID;
+        }
+      else if(level<basket.deepest) out.label=entry+" retired";
+      else if((basket.missed_mask&bit)!=0)
+        { out.label=entry+" missed"; out.shade=VG_HIGHLIGHT; out.style=STYLE_DASH; }
+      else { out.label=entry+" ready"; out.shade=VG_INFO; out.style=STYLE_DASH; }
+     }
+  }
+
+string VGDashboardProfileValue(const VGProfileView &profile)
+  {
+   return profile.name+"  "+VGDashboardTimeframes(profile.macro_tf,profile.pivot_tf,profile.micro_tf);
+  }
 
 class CVGDashboard
   {
@@ -207,7 +247,7 @@ private:
      }
 
    void Box(const string key,const int x,const int y,const int w,const int h,
-            const color bg,const bool drag=false)
+            const color bg,const color border,const bool drag=false)
      {
       const int i=Find(key,OBJ_RECTANGLE_LABEL);
       if(i<0) return;
@@ -221,7 +261,7 @@ private:
          ObjectSetInteger(0,m_cache[i].name,OBJPROP_SELECTABLE,drag);
          ObjectSetInteger(0,m_cache[i].name,OBJPROP_ZORDER,drag ? 2 : 0);
         }
-      XY(i,x,y); Size(i,w,h); Shade(i,VG_UI_BORDER);
+      XY(i,x,y); Size(i,w,h); Shade(i,border);
      }
 
    void Label(const string key,const int x,const int y,const string value,const color shade,
@@ -439,13 +479,14 @@ private:
                                VG_UI_WARNING : VG_UI_VALUE);
       const string vwap=Price(macro.valid ? macro.value : EMPTY_VALUE)+" / "+
                          Price(micro.valid ? micro.value : EMPTY_VALUE);
+      const string current_profile=VGDashboardProfileValue(basket.current_profile);
+      const string frozen_profile=basket.active ? VGDashboardProfileValue(basket.frozen_profile) : "";
       if(m_details)
         {
          Section(rows,n,"MARKET / DIAGNOSTICS");
          AddRow(rows,n,"Mode",account+" / HEDGING");
-         AddRow(rows,n,"Profile",basket.profile_name);
+         AddRow(rows,n,"Current profile",current_profile);
          AddRow(rows,n,"Macro / regime",DirectionName(direction)+" / "+regime_name,regime_color);
-         AddRow(rows,n,"Macro/Pivot/Micro",VGDashboardTimeframes(basket.macro_tf,basket.pivot_tf,basket.micro_tf));
          AddRow(rows,n,"VWAP Macro / Pivot",vwap);
          AddRow(rows,n,"KER / BW / P80",regime.known ?
             DoubleToString(regime.adverse_ker,2)+" / "+DoubleToString(regime.expansion,5)+" / "+DoubleToString(regime.p80,5) : "warming up");
@@ -466,6 +507,7 @@ private:
          GeometryRows(rows,n,basket,micro);
          if(!flat && basket.active)
            {
+            AddRow(rows,n,"Frozen profile",frozen_profile);
             if(!geometry) AddRow(rows,n,"Max / plan / fills",DepthText(basket));
             AddRow(rows,n,"Reached / deepest",IntegerToString(basket.depth)+" / "+IntegerToString(basket.deepest));
             if(normalized)
@@ -505,8 +547,8 @@ private:
 
       // Main is an operational summary, not a second diagnostics page.
       // All amounts are read-only estimates; unknowns are never shown as zero.
-      AddRow(rows,n,"Profile",basket.profile_name);
-      AddRow(rows,n,"Macro/Pivot/Micro",VGDashboardTimeframes(basket.macro_tf,basket.pivot_tf,basket.micro_tf));
+      if(basket.active) AddRow(rows,n,"Frozen profile",frozen_profile);
+      if(current_profile!=frozen_profile) AddRow(rows,n,"Current profile",current_profile);
       AddRow(rows,n,"Market",DirectionName(direction)+" / "+regime_name,regime_color);
       AddRow(rows,n,"Basket",(basket.active ? DirectionName(basket.plan.direction)+" / " : "")+
              BasketPhase(basket),phase_color);
@@ -549,14 +591,12 @@ private:
    string Price(const double value)
      { return VGValidNumber(value) ? DoubleToString(value,m_digits) : "n/a"; }
 
-   color DirectionColor(const VG_DIRECTION direction)
-     { return direction==VG_BUY ? VG_BUY_COLOR : (direction==VG_SELL ? VG_SELL_COLOR : VG_MUTED); }
-
    string DirectionName(const VG_DIRECTION direction)
      { return direction==VG_BUY ? "BUY" : (direction==VG_SELL ? "SELL" : "NEUTRAL"); }
 
    void Horizontal(const string key,const double price,const string label,const datetime time,
-                   const color shade,const int width,const ENUM_LINE_STYLE style,const bool show=true)
+                   const color shade,const int width,const ENUM_LINE_STYLE style,const bool show=true,
+                   const VGLabelPriority priority=VG_LABEL_NEUTRAL)
      {
       if(!VGValidNumber(price)) { DeleteKey(key); DeleteKey(key+"_txt"); return; }
       const int i=Find(key,OBJ_HLINE);
@@ -566,20 +606,23 @@ private:
       m_prices[m_price_count].price=price;
       m_prices[m_price_count].caption=label;
       m_prices[m_price_count].shade=shade;
+      m_prices[m_price_count].priority=priority;
       m_prices[m_price_count++].show=show;
      }
 
    void PaintPriceLabels(const int chart_w,const int chart_h)
      {
       const double low=ChartGetDouble(0,CHART_PRICE_MIN,0),high=ChartGetDouble(0,CHART_PRICE_MAX,0);
-      int anchors[],label_w=1,label_h=16;
-      ArrayResize(anchors,m_price_count);
+      VGLabelAnchor anchors[];
+      int label_w=1,label_h=16;
+      if(ArrayResize(anchors,m_price_count)!=m_price_count) return;
       TextSetFont("Trebuchet MS",-80);
       for(int i=0;i<m_price_count;i++)
         {
-         anchors[i]=-1;
+         anchors[i].y=-1;
          if(!m_prices[i].show || high<=low || m_prices[i].price<low || m_prices[i].price>high) continue;
-         anchors[i]=(int)MathRound((high-m_prices[i].price)/(high-low)*(chart_h-1));
+         anchors[i].y=(int)MathRound((high-m_prices[i].price)/(high-low)*(chart_h-1));
+         anchors[i].priority=m_prices[i].priority;
          const string text=m_prices[i].caption+"  "+Price(m_prices[i].price);
          uint w=0,h=0;
          if(TextGetSize(text,w,h)) { label_w=MathMax(label_w,(int)w+2); label_h=MathMax(label_h,(int)h+2); }
@@ -781,8 +824,10 @@ public:
       const datetime minute=VGAnchor(now,PERIOD_M1);
       VWAPLines(minute,macro,micro,deviation);
       m_price_count=0;
-      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,"VWAP "+StringSubstr(EnumToString(basket.macro_tf),7),minute,VG_INFO,1,STYLE_DOT);
-      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,"VWAP "+StringSubstr(EnumToString(basket.pivot_tf),7),minute,VG_ACCENT,1,STYLE_DOT);
+      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,
+                 "VWAP "+StringSubstr(EnumToString(basket.current_profile.macro_tf),7),minute,VG_INFO,1,STYLE_DOT);
+      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,
+                 "VWAP "+StringSubstr(EnumToString(basket.current_profile.pivot_tf),7),minute,VG_ACCENT,1,STYLE_DOT);
       Horizontal("upper_now",micro.valid ? micro.value+deviation*micro.sigma : EMPTY_VALUE,"Upper band",minute,VG_MUTED,1,STYLE_DOT,m_details);
       Horizontal("lower_now",micro.valid ? micro.value-deviation*micro.sigma : EMPTY_VALUE,"Lower band",minute,VG_MUTED,1,STYLE_DOT,m_details);
       Freeze(now,regime_name=="FREEZE");
@@ -806,45 +851,34 @@ public:
          else { DeleteKey("current"+k); DeleteKey("current"+k+"_txt"); }
          if(basket.active && i<basket.plan.ladder.count)
            {
-            string label="";
             string semantic="";
             if(basket.planning_policy==ADAPTIVE_17 && i<basket.extended.count)
                for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
                   if(basket.extended.slot_index[slot]==i) semantic+=(semantic=="" ? "" : "/")+VGExtendedLabel(slot);
-            color shade=VG_MUTED;
-            int line_width=1;
-            ENUM_LINE_STYLE line_style=STYLE_DOT;
-            for(int level=1;level<=basket.plan.depth;level++)
-               if(VGLevelIndex(basket.plan,level)==i)
-                 {
-                  const string entry="E"+IntegerToString(level);
-                  const int bit=1<<(level-1);
-                  if(!VGLevelSelected(basket.plan,level)) label=entry+" excluded";
-                  else if((basket.filled_mask&bit)!=0)
-                    { label=entry+" filled"; shade=DirectionColor(basket.plan.direction); line_width=2; line_style=STYLE_SOLID; }
-                  else if(level<basket.deepest) label=entry+" retired";
-                  else if((basket.missed_mask&bit)!=0 || level<=basket.depth)
-                    { label=entry+" missed"; shade=VG_HIGHLIGHT; line_style=STYLE_DASH; }
-                  else { label=entry+" ready"; shade=VG_INFO; line_style=STYLE_DASH; }
-                 }
             // The dedicated invalidation overlay already renders this exact price.
             if(i==basket.plan.invalidation_index && basket.invalidation_valid)
               {
                invalid_label=(same ? "Current/frozen " : "Frozen ")+(semantic!="" ? semantic : "P"+IntegerToString(i+1))+" invalidation";
                DeleteKey("frozen"+k); DeleteKey("frozen"+k+"_txt"); continue;
               }
-            const bool show=m_details || (label!="" && StringFind(label,"excluded")<0 && StringFind(label,"retired")<0);
-            label=(same ? "Current/frozen " : "Frozen ")+(semantic!="" ? semantic : "P"+IntegerToString(i+1))+
-                  (label=="" ? "" : " "+label);
-            Horizontal("frozen"+k,basket.plan.ladder.prices[i],label,minute,shade,line_width,line_style,show);
+            VGEntryCaption entry;
+            VGProjectFrozenEntryCaption(basket,i,entry);
+            const bool show=m_details || (entry.label!="" && StringFind(entry.label,"excluded")<0 && StringFind(entry.label,"retired")<0);
+            const string label=(same ? "Current/frozen " : "Frozen ")+(semantic!="" ? semantic : "P"+IntegerToString(i+1))+
+                               (entry.label=="" ? "" : " "+entry.label);
+            Horizontal("frozen"+k,basket.plan.ladder.prices[i],label,minute,entry.shade,entry.width,entry.style,show,entry.priority);
            }
          else { DeleteKey("frozen"+k); DeleteKey("frozen"+k+"_txt"); }
         }
       Horizontal("be",basket.be_valid ? basket.be : EMPTY_VALUE,"BE "+Money(basket.be_net),minute,VG_HIGHLIGHT,1,STYLE_DOT,m_details);
       const bool adaptive=(basket.exit_policy==ADAPTIVE);
-      Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,adaptive ? "Activation" : "TP",minute,VG_BUY_COLOR,2,STYLE_SOLID);
-      Horizontal("trail",basket.trail_valid ? basket.trail : EMPTY_VALUE,adaptive ? "Group stop" : "Trail",minute,VG_ACCENT,3,STYLE_SOLID);
-      Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,invalid_label,minute,VG_SELL_COLOR,3,STYLE_SOLID);
+      const VGLabelPriority exit_priority=adaptive ? VG_LABEL_PROTECTION : VG_LABEL_NEUTRAL;
+      Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,adaptive ? "Activation" : "TP",
+                 minute,VG_BUY_COLOR,2,STYLE_SOLID,true,exit_priority);
+      Horizontal("trail",basket.trail_valid ? basket.trail : EMPTY_VALUE,adaptive ? "Group stop" : "Trail",
+                 minute,VG_ACCENT,3,STYLE_SOLID,true,exit_priority);
+      Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,invalid_label,
+                 minute,VG_SELL_COLOR,3,STYLE_SOLID,true,VG_LABEL_PROTECTION);
 
       PaintPanel();
      }
@@ -873,6 +907,18 @@ private:
       return count;
      }
 
+   void PaintResizeGrip()
+     {
+      const int right=m_x+m_panel_width,bottom=m_y+m_panel_height;
+      for(int i=0;i<3;i++)
+        {
+         const string key="grip"+IntegerToString(i);
+         if(m_minimized) { DeleteKey(key); continue; }
+         const int width=5+4*i;
+         Box(key,right-4-width,bottom-14+4*i,width,2,VG_UI_SECTION,VG_UI_SECTION);
+        }
+     }
+
    void PaintPanel()
      {
       if(!m_have_view) return;
@@ -896,13 +942,13 @@ private:
       m_panel_page=(int)MathMin(m_panel_page,m_panel_pages-1);
       const int first=m_panel_page*capacity;
       count=(int)MathMin(count-first,capacity);
-      Box("panel",m_x,m_y,m_panel_width,PanelHeight(),VG_UI_SURFACE);
-      Box("header",m_x+1,m_y+1,m_panel_width-2,23,VG_UI_HEADER);
+      Box("panel",m_x,m_y,m_panel_width,PanelHeight(),VG_UI_SURFACE,VG_UI_BORDER);
+      Box("header",m_x+1,m_y+1,m_panel_width-2,23,VG_UI_HEADER,VG_UI_BORDER);
       Label("title",m_x+10,m_y+5,(m_panel_width<345 ? "VG v0.5.0" : "VWAP GRID  |  v0.5.0"),VG_UI_SECTION,10);
       PanelButton("toggle",m_panel_width-26,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {
-         DeleteKey("details"); DeleteKey("refs"); DeleteKey("page"); DeleteKey("grip");
+         DeleteKey("details"); DeleteKey("refs"); DeleteKey("page");
          for(int i=0;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          DeleteKey("status"); DeleteKey("signal");
@@ -921,8 +967,8 @@ private:
          const int footer=m_y+m_panel_height-35;
          Label("status",m_x+10,footer,Fit(status,m_panel_width-34,9),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);
          Label("signal",m_x+10,footer+15,Fit(m_view_signal,m_panel_width-34,8),VG_UI_LABEL,8);
-         Label("grip",m_x+m_panel_width-19,m_y+m_panel_height-19,"◢",VG_UI_SECTION,12);
         }
+      PaintResizeGrip();
       PaintPriceLabels(chart_w,chart_h);
       if(m_dirty) { ChartRedraw(); m_dirty=false; }
      }
