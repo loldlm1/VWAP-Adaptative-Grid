@@ -935,21 +935,39 @@ void GeometrySelectionScenarios()
 void ProfileResolutionScenarios()
   {
    VGConfig config; ZeroMemory(config);
-   const bool resolved=VGResolveTimeframes(INTRADAY,false,false,false,
-                                          PERIOD_D1,PERIOD_H1,PERIOD_M3,config);
-   Check(resolved && config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M15,
-         "INTRADAY without overrides resolves D1/H4/M15");
-   Check(VGResolveTimeframes(SCALPER,false,false,false,PERIOD_D1,PERIOD_H4,PERIOD_M15,config) &&
+   config.deviation=2.5; config.initial_lot=0.0; config.recovery_offset=2;
+   config.invalidation_offset=1; config.magic=26112801; config.loss_cap=0.0;
+   config.max_grid_entries=7; config.profit_lock_percent=65.0;
+   config.grid_risk_percent=1.5; config.account_risk_percent=4.0;
+   string reason;
+   Check(VGResolvePublicConfig(INTRADAY,ADAPTIVE_17,config) && VGValidateConfig(config,reason) &&
+         config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M15 && !config.custom_profile,
+         "Public INTRADAY profile resolves D1/H4/M15");
+   Check(VGResolvePublicConfig(SCALPER,ADAPTIVE_17,config) && VGValidateConfig(config,reason) &&
          config.macro_tf==PERIOD_H8 && config.pivot_tf==PERIOD_H1 && config.micro_tf==PERIOD_M3 && !config.custom_profile,
-         "SCALPER ignores disabled overrides");
-   Check(VGResolveTimeframes(INTRADAY,true,true,true,PERIOD_H8,PERIOD_H1,PERIOD_M3,config) &&
-         config.macro_tf==PERIOD_H8 && config.pivot_tf==PERIOD_H1 && config.micro_tf==PERIOD_M3 && config.custom_profile,
-         "Explicit triplet retained for migrated presets");
-   Check(VGResolveTimeframes(INTRADAY,false,false,true,PERIOD_H8,PERIOD_H1,PERIOD_M5,config) &&
-         config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M5 && config.custom_profile,
-         "Independent Micro override retains Macro and Pivot preset");
-   Check(!VGResolveTimeframes(INTRADAY,false,true,false,PERIOD_D1,PERIOD_M5,PERIOD_M3,config),
-         "Incompatible override rejected without fallback");
+         "Public SCALPER profile resolves H8/H1/M3");
+   Check(config.planning_policy==ADAPTIVE_17 && config.exit_policy==ADAPTIVE && config.pivot_type==Camarilla &&
+         config.regime_filter && config.max_grid_entries==7 && config.profit_lock_percent==65.0 &&
+         config.deviation==2.5 && config.grid_risk_percent==1.5,
+         "ADAPTIVE_17 retains its applicable public settings and mandatory gates");
+   bool legacy_ok=true;
+   for(int policy=0;policy<3;policy++)
+     {
+      config.max_grid_entries=7; config.profit_lock_percent=65.0;
+      if(!VGResolvePublicConfig(SCALPER,(VG_PLANNING_POLICY)policy,config) || !VGValidateConfig(config,reason) ||
+         config.planning_policy!=(VG_PLANNING_POLICY)policy || config.exit_policy!=STRUCTURAL ||
+         config.pivot_type!=Camarilla || config.entry_mode!=BANDS || !config.regime_filter ||
+         config.max_levels!=6 || config.fixed_tp_max!=2 || config.trailing_offset!=1 ||
+         config.max_grid_entries!=8 || config.profit_lock_percent!=50.0 ||
+         config.geometry_rule!=COVERAGE_FIRST || !config.prefer_multi_entry ||
+         config.macro_tf!=PERIOD_H8 || config.pivot_tf!=PERIOD_H1 || config.micro_tf!=PERIOD_M3 ||
+         config.recovery_offset!=2 || config.invalidation_offset!=1 || config.grid_risk_percent!=1.5 ||
+         config.account_risk_percent!=4.0 || config.deviation!=2.5) legacy_ok=false;
+     }
+   Check(legacy_ok,"All legacy planners use internal defaults and compatible public settings");
+   Check(!VGResolvePublicConfig((VG_TIMEFRAME_PROFILE)2,ADAPTIVE_17,config) &&
+         !VGResolvePublicConfig(INTRADAY,(VG_PLANNING_POLICY)4,config),
+         "Invalid public profile or policy rejected without fallback");
   }
 
 void ExtendedGeometryScenarios()

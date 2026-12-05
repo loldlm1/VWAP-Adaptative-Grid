@@ -44,17 +44,23 @@ class MigrationTests(unittest.TestCase):
                                str(self.dst), *args], capture_output=True, text=True)
 
     def test_complete_preset_preserves_values_and_source(self):
-        raw = LEGACY.replace('\n', '\r\n').encode('utf-16')
+        raw = LEGACY.replace('Market_Regime_Filter=false', 'Market_Regime_Filter=true').replace('\n', '\r\n').encode('utf-16')
         self.src.write_bytes(raw)
         result = self.run_cli('--source-revision', BASELINE)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.src.read_bytes(), raw)
         migrated = self.dst.read_bytes().decode('utf-16')
-        self.assertTrue(migrated.startswith(raw.decode('utf-16')))
-        for field in ('Timeframe_Profile=0', 'Use_Macro_Timeframe_Override=true',
-                      'Use_Pivot_Timeframe_Override=true', 'Use_Micro_Timeframe_Override=true',
-                      'Max_Grid_Entries=8', 'Account_Risk_Percent=4.0'):
-            self.assertIn(field + '\r\n', migrated)
+        self.assertIn('Timeframe_Profile=1\r\n', migrated)
+        self.assertIn('Standard_Deviation=2.0||1.0||0.5||3.0||Y\r\n', migrated)
+        self.assertIn('Planning_Policy=2\r\n', migrated)
+        self.assertIn('Grid_Risk_Percent=2.0\r\n', migrated)
+        self.assertIn('Max_Grid_Entries=8\r\n', migrated)
+        self.assertIn('Account_Risk_Percent=4.0\r\n', migrated)
+        self.assertNotIn('Macro_Timeframe=', migrated)
+        self.assertNotIn('Entry_Mode=', migrated)
+        self.assertNotIn('Override=', migrated)
+        self.assertNotIn('Exit_Policy=', migrated)
+        self.assertEqual(sum('=' in line and not line.startswith(';') for line in migrated.splitlines()), 14)
         self.assertIn('new safety', result.stdout)
 
     def test_missing_field_requires_explicit_confirmation(self):
@@ -64,9 +70,37 @@ class MigrationTests(unittest.TestCase):
         self.assertIn('Macro_Timeframe=16408', result.stderr)
         self.assertFalse(self.dst.exists())
         result = self.run_cli('--source-revision', BASELINE, '--accept-defaults')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--profile', result.stderr)
+        self.assertFalse(self.dst.exists())
+        result = self.run_cli('--source-revision', BASELINE, '--accept-defaults',
+                              '--profile', 'INTRADAY', '--accept-normalization')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Confirmed baseline assumptions: Macro_Timeframe=16408', result.stdout)
-        self.assertIn('Macro_Timeframe=16408\n', self.dst.read_text())
+        self.assertIn('Timeframe_Profile=0\n', self.dst.read_text())
+
+    def test_nondefault_retired_controls_require_confirmation(self):
+        self.src.write_text(LEGACY, encoding='utf-8')
+        result = self.run_cli('--source-revision', BASELINE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Market_Regime_Filter', result.stderr)
+        self.assertFalse(self.dst.exists())
+        result = self.run_cli('--source-revision', BASELINE, '--accept-normalization')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Market_Regime_Filter', result.stdout)
+        self.assertNotIn('Market_Regime_Filter=', self.dst.read_text())
+
+    def test_candidate_profile_and_optimization_are_preserved(self):
+        original = LEGACY.replace('Market_Regime_Filter=false', 'Market_Regime_Filter=true').replace('Planning_Policy=2', 'Planning_Policy=3').replace('Exit_Policy=0','Exit_Policy=1')
+        original += ('Timeframe_Profile=0||0||0||1||Y\nUse_Macro_Timeframe_Override=false\n'
+                     'Use_Pivot_Timeframe_Override=false\nUse_Micro_Timeframe_Override=false\n'
+                     'Max_Grid_Entries=7\nAccount_Risk_Percent=4.0\n')
+        self.src.write_text(original, encoding='utf-8')
+        result = self.run_cli('--source-revision', 'f71456bef81cab5aa053ccddb0eff0d0bf72fc6e')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Timeframe_Profile=0||0||0||1||Y\n', self.dst.read_text())
+        self.assertIn('Max_Grid_Entries=7\n', self.dst.read_text())
+        self.assertIn('Planning_Policy=3\n', self.dst.read_text())
 
     def test_unknown_revision_and_fields_refused(self):
         self.src.write_text(LEGACY, encoding='utf-8')

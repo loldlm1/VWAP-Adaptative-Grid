@@ -7,33 +7,27 @@
 #include "VWAPGrid\Dashboard.mqh"
 #include "VWAPGrid\Profiles.mqh"
 
+input group "Strategy & profile"
+input VG_PLANNING_POLICY Planning_Policy=ADAPTIVE_17;
 input VG_TIMEFRAME_PROFILE Timeframe_Profile=INTRADAY;
-input bool Use_Macro_Timeframe_Override=false;
-input bool Use_Pivot_Timeframe_Override=false;
-input bool Use_Micro_Timeframe_Override=false;
-input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
-input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
-input ENUM_TIMEFRAMES Micro_Timeframe=PERIOD_M3;
-input VG_PIVOT_TYPE Pivot_Type=Camarilla;
-input VG_ENTRY_MODE Entry_Mode=BANDS;
 input double Standard_Deviation=2.0;
+
+input group "Grid & risk"
+input int Max_Grid_Entries=8;
 input double Initial_Lot=0.0;
-input int Grid_Max_Levels=6;
-input int Fixed_TP_Max_Level=2;
-input int Recovery_Offset_Levels=2;
-input int Trailing_Offset_Levels=1;
-input int Invalidation_Offset_Levels=1;
-input bool Market_Regime_Filter=true;
+input double Grid_Risk_Percent=1.0;
+input double Account_Risk_Percent=4.0;
 input double Max_Grid_Loss_Money=0.0;
+
+input group "Recovery & protection"
+input int Recovery_Offset_Levels=2;
+input int Invalidation_Offset_Levels=1;
+input double Profit_Lock_Percent=50.0;
+
+input group "Operation & research"
 input ulong Magic_Number=26112801;
 input bool Show_Visuals=true;
 input bool Research_Debug=false;
-input VG_EXIT_POLICY Exit_Policy=ADAPTIVE;
-input double Profit_Lock_Percent=50.0;
-input VG_PLANNING_POLICY Planning_Policy=ADAPTIVE_17;
-input double Grid_Risk_Percent=1.0;
-input int Max_Grid_Entries=8;
-input double Account_Risk_Percent=4.0;
 
 VGConfig g_config;
 CVGMarketData g_market;
@@ -55,34 +49,23 @@ int g_frozen_snapshot_filled=-1,g_frozen_snapshot_missed=-1;
 
 int OnInit()
   {
-   if(!VGResolveTimeframes(Timeframe_Profile,Use_Macro_Timeframe_Override,Use_Pivot_Timeframe_Override,
-                           Use_Micro_Timeframe_Override,Macro_Timeframe,Pivot_Timeframe,Micro_Timeframe,g_config))
-     {
-      Print("VWAP Grid: Incompatible timeframe anchors");
-      return INIT_PARAMETERS_INCORRECT;
-     }
-   g_config.pivot_type=Pivot_Type;
-   g_config.entry_mode=Entry_Mode;
+   ZeroMemory(g_config);
    g_config.deviation=Standard_Deviation;
    g_config.initial_lot=Initial_Lot;
-   g_config.max_levels=Grid_Max_Levels;
-   g_config.fixed_tp_max=Fixed_TP_Max_Level;
    g_config.recovery_offset=Recovery_Offset_Levels;
-   g_config.trailing_offset=Trailing_Offset_Levels;
    g_config.invalidation_offset=Invalidation_Offset_Levels;
-   g_config.regime_filter=(Planning_Policy==ADAPTIVE_17 || Market_Regime_Filter);
    g_config.loss_cap=Max_Grid_Loss_Money;
    g_config.magic=Magic_Number;
    g_config.show_visuals=Show_Visuals;
-   g_config.exit_policy=Exit_Policy;
    g_config.profit_lock_percent=Profit_Lock_Percent;
-   g_config.planning_policy=Planning_Policy;
    g_config.grid_risk_percent=Grid_Risk_Percent;
    g_config.max_grid_entries=Max_Grid_Entries;
    g_config.account_risk_percent=Account_Risk_Percent;
-   // Fixed operational hypothesis; alternative rules remain research-only.
-   g_config.geometry_rule=COVERAGE_FIRST;
-   g_config.prefer_multi_entry=true;
+   if(!VGResolvePublicConfig(Timeframe_Profile,Planning_Policy,g_config))
+     {
+      Print("VWAP Grid: Invalid timeframe profile or planning policy");
+      return INIT_PARAMETERS_INCORRECT;
+     }
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
@@ -241,7 +224,7 @@ void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
          const bool sell=g_research_bid<p && tick.bid>=p;
          if(!buy && !sell) continue;
          const VG_DIRECTION dir=buy ? VG_BUY : VG_SELL;
-         const double limit=micro.value+(Entry_Mode==BANDS ? -(double)dir*Standard_Deviation*micro.sigma : 0.0);
+         const double limit=micro.value+(g_config.entry_mode==BANDS ? -(double)dir*Standard_Deviation*micro.sigma : 0.0);
          const bool macro_ok=macro.valid && (dir==VG_BUY ? midpoint>macro.value : midpoint<macro.value);
          const bool micro_ok=(Planning_Policy==ADAPTIVE_17 ?
             (VGExtendedEligibleMask(g_extended_ladder,dir)&(1<<i))!=0 :
@@ -299,7 +282,7 @@ void OnTick()
       g_extended_signals.Evaluate(tick.bid,tick.ask,macro,g_extended_ladder,
                                  can_start && g_basket.EntryReady() && g_regime.Allowed(macro_direction),signal);
      }
-   else g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,
+   else g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,g_config.entry_mode,Standard_Deviation,
                            can_start && g_regime.Allowed(macro_direction),signal);
    g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
    if(can_start && signal.direction!=VG_NEUTRAL)

@@ -6,6 +6,8 @@
 - Extend state migration and research schema; add a preset migration CLI and research integrity analyzer; retain one cumulative native runner.
 - Activate approved profile, ADAPTIVE_17, adaptive exit and risk defaults in the research candidate; fail closed on missing cost evidence. Add scoped tester-only cost evidence, preserved risk reservation, pre-send recheck, and extended telemetry integrity diagnostics. Native compilation, behavior, migration, visual and performance evidence and independent review remain pending. Existing v0.4.0 acceptance is not candidate evidence.
 
+- #58: owner-approved input contraction (27 to 14, four groups), two profiles without public overrides, internal legacy defaults for new baskets and explicit lossy-preset normalization. Retain historical serialized state and active-basket protections. Owner-reported native 211/211 at f71456b precedes this amendment; affected compilation, runner and input UI must be revalidated before the short smoke pair.
+
 
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 

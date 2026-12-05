@@ -97,4 +97,4 @@ Owner-approved optional diagnostics, without changing trading rules. See [resear
 
 ## v0.5.0 superseding contract
 
-Story #46 and [ADAPTIVE_17](adaptive-17.md) supersede earlier default, ladder, entry, sizing, exit and research policies where explicitly changed. Legacy paths remain as specified; no economic superiority claim follows from implementation.
+Story #46 and [ADAPTIVE_17](adaptive-17.md) supersede earlier default, ladder, entry, sizing, exit and research policies where explicitly changed. Legacy algorithms remain as specified, with #58 simplifying the new-basket public configuration to fourteen grouped inputs, two profiles and internal legacy defaults. The earlier input table is historical, not the current v0.5.0 interface. See the current input contract. No economic superiority claim follows from implementation.

@@ -4,7 +4,30 @@ Story #46 and discovery #45 are the approved requirements; this document records
 
 ## Defaults and compatibility
 
-INTRADAY resolves D1/H4/M15; SCALPER resolves H8/H1/M3. Independent overrides require aligned anchors. New defaults are ADAPTIVE_17, ADAPTIVE, eight maximum entries, 1% frozen basket budget, 4% dynamic strategy ceiling, 50% peak lock, and 2.0 deviation. The mandatory Micro gate cannot be disabled for the new engine. Legacy policies retain their explicit historical pivot/exit semantics, with the new admission ceiling. Use `tools/migrate_preset.py --help` to migrate a known v0.4.0 preset into a separate file; do not overwrite or implicitly reinterpret the old preset. Schema 8 carries the frozen plan, semantic aliases, policy/configuration, reservation, pending intent and protection. Schemas 4–7 use explicit original-size structures. A missing historical risk/protection fact is not synthesized. Earlier unaccepted schema-8 prototypes are not migration inputs; unreadable state requires reconciliation. Never delete an active state file to force a new basket.
+Follow-up #58 supersedes the earlier public override interface. The only selectable timeframe triplets are INTRADAY (D1/H4/M15) and SCALPER (H8/H1/M3); neither depends on chart period. Use four MT5 input groups and fourteen public inputs:
+
+| Group | Input | Fresh default |
+| --- | --- | --- |
+| Strategy & profile | Planning_Policy | ADAPTIVE_17 |
+| | Timeframe_Profile | INTRADAY |
+| | Standard_Deviation | 2.0 |
+| Grid & risk | Max_Grid_Entries | 8 |
+| | Initial_Lot | 0.0 |
+| | Grid_Risk_Percent | 1.0 |
+| | Account_Risk_Percent | 4.0 |
+| | Max_Grid_Loss_Money | 0.0 |
+| Recovery & protection | Recovery_Offset_Levels | 2 |
+| | Invalidation_Offset_Levels | 1 |
+| | Profit_Lock_Percent | 50.0 |
+| Operation & research | Magic_Number | 26112801 |
+| | Show_Visuals | true |
+| | Research_Debug | false |
+
+Internal defaults for new baskets: Camarilla, BANDS for legacy signals, legacy structural depth 6, fixed TP threshold 2, trailing offset 1, mandatory regime filter, COVERAGE_FIRST and legacy multi-entry preference. ADAPTIVE_17 is paired with ADAPTIVE; the three selectable legacy planners use the v0.4.0 default STRUCTURAL exit for new baskets. Max_Grid_Entries and Profit_Lock_Percent affect ADAPTIVE_17 only. Other retained controls apply where supported by the selected planner; Grid_Risk_Percent does not size LEGACY_PLAN. No new public aliases for removed controls. The defaults do not reproduce arbitrary old presets.
+
+Use `tools/migrate_preset.py --help` with a pinned v0.4.0 or supported pre-#58 candidate revision to migrate a preset into a separate file. A supported effective triplet maps to its profile; an unsupported triplet requires explicit `--profile INTRADAY` or `--profile SCALPER` and `--accept-normalization`. Retired non-default settings and optimization ranges are reported and require confirmation where normalization changes the old contract. Retained values and supported optimization fields are preserved. Missing source fields require `--accept-defaults`; unknown fields/revisions and existing output are refused. Do not silently load unconverted presets or assume numerical parity after normalization.
+
+Schema 8 carries the frozen plan, semantic aliases, policy/configuration, reservation, pending intent and protection. Schemas 4–7 use explicit original-size structures. Active basket geometry, stored triplet and exit/protection facts remain authoritative; mismatched configuration blocks additions. A missing historical risk/protection fact is not synthesized. Earlier unaccepted schema-8 prototypes are not migration inputs; unreadable state requires reconciliation. Never delete an active state file to force a new basket.
 
 ## Decision and execution
 
@@ -28,6 +51,6 @@ Schema 5 retains the eight-column CSV envelope. `LADDER_SNAPSHOT` / `LADDER_LEVE
 
 ## One consolidated native QA checkpoint
 
-Sync the exact PR head and compile **both** EAs. Record terminal/compiler build, errors/warnings and SHA. Run `VWAPGrid_Foundation_Test.mq5` once on a Demo chart or in Tester: no orders, no economic backtest needed for the suite. Record the actual `VWAP GRID NATIVE` summary, not an expected count as a result. The owner deferred intermediate native RED/GREEN; do not claim those historical runs happened. Fix failures and rerun affected checks. Before the short integrated smoke, confirm private cost provenance (or deliberately test the no-evidence blocked path); use the approved March 2–5 diagnostic window where available, same broker settings and both profiles. Supply native equity DD report, `.set`, CSV, Journal and actual representative visual screenshots. Verify profile/override/migration, ownership and restart, freeze, broker protection, costs, partial/unknown reconciliation, full search performance, debug/visual/period parity, and responsive charts at 375/768/1440 widths. Use Tester/Demo only. Technical QA remains separate from the independent Standards and Spec reviews and owner acceptance. No release, live use or merge is authorized.
+Sync the exact PR head and compile **both** EAs. Record terminal/compiler build, errors/warnings and SHA. Run `VWAPGrid_Foundation_Test.mq5` once on a Demo chart or in Tester: no orders, no economic backtest needed for the suite. Record the actual `VWAP GRID NATIVE` summary, not an expected count as a result. The owner deferred intermediate native RED/GREEN; do not claim those historical runs happened. Fix failures and rerun affected checks. After the #58 amendment verify a fresh Reset displays the four groups and 14 inputs; in particular Grid_Risk_Percent=1.0, not a retained 2.0 preset. Before the short integrated smoke, confirm private cost provenance (or deliberately test the no-evidence blocked path); use the approved March 2–5 diagnostic window where available, same broker settings and both profiles. Supply native equity DD report, `.set`, CSV, Journal and actual representative visual screenshots. Verify both public profiles, all planner mappings, normalized preset migration, ownership and restart, freeze, broker protection, costs, partial/unknown reconciliation, full search performance, debug/visual/period parity, and responsive charts at 375/768/1440 widths. Use Tester/Demo only. Technical QA remains separate from the independent Standards and Spec reviews and owner acceptance. No release, live use or merge is authorized.
 
 Economic research follows GWD-31: only the new engine, one configuration per profile; development then forward then untouched holdout, frozen decisions and verified provenance. No mandatory old-engine economic runs. Insufficient evidence is inconclusive, not a qualified result.
