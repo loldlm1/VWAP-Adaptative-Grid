@@ -478,7 +478,7 @@ private:
          if(m_record.profit_active) vg_research.Event("PROFIT_PEAK",m_record.identity,0,
          "final=1;peak="+VGRNum(m_record.profit_peak)+";desired="+VGRNum(m_record.profit_peak*m_record.profit_lock_percent/100.0));
          vg_research.Closed(m_record.identity,m_record.plan.direction,VGInvalidation(m_record.plan),
-                            m_deal_net,m_record.plan.depth,m_record.reached,m_record.executed,
+                            m_deal_net,m_record.plan,m_record.reached,m_record.executed,
                             m_research_exit=="" ? "broker_or_external_see_deal_reason" : m_research_exit);
         }
       m_closed_count++;

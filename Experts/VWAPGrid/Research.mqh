@@ -5,6 +5,17 @@
 string VGRNum(const double value)
   { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
 
+// Keep historical depth-based fields intact and append an unambiguous
+// selected-entry denominator. This is observational, never a trading input.
+string VGRClosedPlanFields(const VGPlan &plan,const int reached,const int filled)
+  {
+   const int depth=plan.depth;
+   const int entries=VGPlannedCount(plan);
+   return StringFormat("planned=%d;reached=%d;filled=%d;fill_ratio=%s;planned_depth=%d;planned_entries=%d;selected_fill_ratio=%s",
+                       depth,reached,filled,VGRNum(depth>0 ? (double)filled/depth : EMPTY_VALUE),
+                       depth,entries,VGRNum(entries>0 && filled>=0 && filled<=entries ? (double)filled/entries : EMPTY_VALUE));
+  }
+
 // Encode separators in externally supplied detail values; CSV quoting is separate.
 string VGRKV(const string value)
   {
@@ -365,15 +376,15 @@ public:
      }
 
    void Closed(const long id,const VG_DIRECTION direction,const double boundary,const double net,
-               const int planned,const int reached,const int filled,const string reason)
+               const VGPlan &plan,const int reached,const int filled,const string reason)
      {
       if(!Enabled()) return;
       const bool observed=m_started && m_active==id && m_exc.valid;
       if(observed) VGRObserveNet(m_exc,m_time,true,net);
       const double mfe=(observed ? MathMax(0.0,m_exc.maximum) : EMPTY_VALUE);
       const double mae=(observed ? MathMax(0.0,-m_exc.minimum) : EMPTY_VALUE);
-      Event("BASKET_CLOSED",id,0,StringFormat("reason=%s;net=%s;planned=%d;reached=%d;filled=%d;fill_ratio=%s;mfe=%s;mae=%s;capture=%s;first_sample_ms=%I64d;first_be_ms=%I64d;time_to_be_ms=%I64d;underwater_ms=%I64d;unknown_ms=%I64d",
-            reason,VGRNum(net),planned,reached,filled,VGRNum(planned>0 ? (double)filled/planned : EMPTY_VALUE),
+      Event("BASKET_CLOSED",id,0,StringFormat("reason=%s;net=%s;%s;mfe=%s;mae=%s;capture=%s;first_sample_ms=%I64d;first_be_ms=%I64d;time_to_be_ms=%I64d;underwater_ms=%I64d;unknown_ms=%I64d",
+            reason,VGRNum(net),VGRClosedPlanFields(plan,reached,filled),
             VGRNum(mfe),VGRNum(mae),VGRNum(observed && mfe>0.0 && net>0.0 ? net/mfe : EMPTY_VALUE),
             observed ? m_exc.first : 0,observed ? m_exc.first_be : 0,
             observed && m_exc.first_be>0 ? m_exc.first_be-m_exc.first : -1,

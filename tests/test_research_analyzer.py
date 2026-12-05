@@ -22,6 +22,61 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(report['closed_baskets'], 1)
         self.assertEqual(report['realized_net'], '8.5')
 
+    def test_sparse_close_uses_selected_count_and_preserves_depth(self):
+        rows = [(0,'RUN','schema=5'),
+                (1,'GEOMETRY_SELECTED','effective=RECOVERY_EFFICIENT;mask=33;entries=2;depth=6'),
+                (1,'DEAL','profit=10;commission=0;fee=0;swap=0'),
+                (1,'BASKET_CLOSED','net=10;planned=6;filled=2;fill_ratio=0.3333333333;planned_depth=6;planned_entries=2;selected_fill_ratio=1.0000000000'),
+                (0,'RUN_END','complete=1;rows=5')]
+        result = analyze(export(rows))
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['closed_plan_metrics']['explicit'], 1)
+        self.assertEqual(result['closed_plan_metrics']['selected_entries'], 2)
+        self.assertEqual(result['closed_plan_metrics']['filled_entries'], 2)
+        # A depth-based denominator is no longer an acceptable selected ratio.
+        rows[3] = (1,'BASKET_CLOSED',rows[3][2].replace('selected_fill_ratio=1.0000000000','selected_fill_ratio=0.3333333333'))
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
+    def test_additive_close_fields_reject_invalid_geometry_or_mismatch(self):
+        prefix = [(0,'RUN','schema=5'),
+                  (1,'GEOMETRY_SELECTED','effective=RECOVERY_EFFICIENT;mask=33;entries=2;depth=6'),
+                  (1,'DEAL','profit=10;commission=0;fee=0;swap=0')]
+        base = 'net=10;planned=6;filled=1;fill_ratio=0.1666666667;planned_depth=6;planned_entries=2;selected_fill_ratio=0.5'
+        def check(detail):
+            return analyze(export(prefix+[(1,'BASKET_CLOSED',detail),(0,'RUN_END','complete=1;rows=5')]))['integrity_ok']
+        self.assertTrue(check(base))
+        for bad in (base.replace(';planned_entries=2',''),
+                    base.replace('planned_entries=2','planned_entries=7'),
+                    base.replace('planned_entries=2','planned_entries=3').replace('selected_fill_ratio=0.5','selected_fill_ratio=0.3333333333'),
+                    base.replace('planned_depth=6','planned_depth=5'),
+                    base.replace('filled=1','filled=3'),
+                    base.replace('selected_fill_ratio=0.5','selected_fill_ratio=NA')):
+            with self.subTest(detail=bad):
+                self.assertFalse(check(bad))
+
+    def test_explicit_close_without_selection_and_invalid_mask(self):
+        rows = [(0,'RUN','schema=5'),
+                (1,'DEAL','profit=1;commission=0;fee=0;swap=0'),
+                (1,'BASKET_CLOSED','net=1;planned=6;filled=1;fill_ratio=0.1666666667;planned_depth=6;planned_entries=2;selected_fill_ratio=0.5'),
+                (0,'RUN_END','complete=1;rows=4')]
+        # A restarted run can close a durable plan without its earlier selection event.
+        self.assertTrue(analyze(export(rows))['integrity_ok'])
+        rows.insert(1,(1,'GEOMETRY_SELECTED','effective=RECOVERY_EFFICIENT;mask=35;entries=2;depth=6'))
+        rows[-1]=(0,'RUN_END','complete=1;rows=5')
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
+    def test_historical_sparse_close_is_derived_only_with_selection(self):
+        rows = [(0,'RUN','schema=4'),
+                (1,'GEOMETRY_SELECTED','effective=RECOVERY_EFFICIENT;mask=33;entries=2;depth=6'),
+                (1,'DEAL','profit=10;commission=0;fee=0;swap=0'),
+                (1,'BASKET_CLOSED','net=10;planned=6;filled=1;fill_ratio=0.1666666667'),
+                (2,'DEAL','profit=5;commission=0;fee=0;swap=0'),
+                (2,'BASKET_CLOSED','net=5;planned=4;filled=1;fill_ratio=0.25'),
+                (0,'RUN_END','complete=1;rows=7')]
+        result = analyze(export(rows))
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['closed_plan_metrics'], {'explicit':0,'derived':1,'unknown':1,'selected_entries':2,'filled_entries':1})
+
     def test_censored_legacy(self):
         report = analyze(export([(0,'RUN','schema=4'), (1,'BASKET_CENSORED','reason=run_end'), (0,'RUN_END','complete=1')]))
         self.assertTrue(report['integrity_ok'])

@@ -45,6 +45,44 @@ def validate_cost_model(fields):
         raise ValueError('Symmetric cost field contradicts independent rates')
 
 
+def selected_geometry(fields):
+    """Return verified cardinality/depth from the recorded mask, not pressure."""
+    try:
+        mask, entries, depth = (int(fields[k]) for k in ('mask','entries','depth'))
+    except (KeyError, ValueError, TypeError):
+        return None
+    if not (1 <= entries <= depth <= 17 and mask > 0 and mask & 1 and
+            mask.bit_length() == depth and mask.bit_count() == entries):
+        return None
+    return entries, depth
+
+
+def close_plan_metrics(fields, selection):
+    """New records are explicit; historical ones need a verified selection."""
+    geometry = selected_geometry(selection or {})
+    additive = ('planned_entries','planned_depth','selected_fill_ratio')
+    if any(k in fields for k in additive):
+        entries, depth, filled = (int(fields[k]) for k in ('planned_entries','planned_depth','filled'))
+        if (selection is not None and all(k in selection for k in ('mask','entries','depth')) and geometry is None):
+            raise ValueError('Invalid recorded selection geometry')
+        if (not 0 <= filled <= entries <= depth <= 17 or entries == 0 or
+            int(fields['planned']) != depth or (geometry is not None and geometry != (entries, depth))):
+            raise ValueError('Close selected count/depth contradicts frozen geometry')
+        if (abs(number(fields['selected_fill_ratio']) - Decimal(filled)/entries) > Decimal('0.0000000001') or
+            abs(number(fields['fill_ratio']) - Decimal(filled)/depth) > Decimal('0.0000000001')):
+            raise ValueError('Invalid selected or historical fill ratio')
+        return 'explicit', entries, filled
+    if geometry is not None:
+        entries, depth = geometry
+        try:
+            filled = int(fields['filled'])
+            if int(fields['planned']) == depth and 0 <= filled <= entries:
+                return 'derived', entries, filled
+        except (KeyError, ValueError, TypeError):
+            pass
+    return 'unknown', 0, 0
+
+
 def analyze(stream):
     reader = csv.DictReader(stream, strict=True)
     counts = Counter()
@@ -52,6 +90,8 @@ def analyze(stream):
     deal_counts = Counter()
     unknown = set()
     closed = {}
+    selected = {}
+    plan_metrics = dict(explicit=0, derived=0, unknown=0, selected_entries=0, filled_entries=0)
     censored = set()
     errors = []
     schema, end, rows = None, False, 0
@@ -130,10 +170,12 @@ def analyze(stream):
                         if fields['ase'] != 'NA' and number(fields['ase']) < 0:
                             raise ValueError('Negative spacing metric')
                         search['masks'].add(mask)
-                elif event == 'GEOMETRY_SELECTED' and fields.get('effective') == 'ADAPTIVE_17':
-                    if (not search or not search['complete'] or search['opportunity'] != fields['opportunity'] or
-                        int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier']):
-                        issue('Selected mask outside complete frontier at row ' + str(rows))
+                elif event == 'GEOMETRY_SELECTED':
+                    selected[basket] = {k:fields[k] for k in ('mask','entries','depth') if k in fields}
+                    if fields.get('effective') == 'ADAPTIVE_17':
+                        if (not search or not search['complete'] or search['opportunity'] != fields['opportunity'] or
+                            int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier']):
+                            issue('Selected mask outside complete frontier at row ' + str(rows))
                 elif event == 'LADDER_SNAPSHOT':
                     unique = int(fields['unique'])
                     if not 0 <= unique <= 17 or fields['role'] not in ('current','frozen'):
@@ -173,6 +215,10 @@ def analyze(stream):
                     if basket in closed:
                         issue(f'Duplicate close: {basket}')
                     closed[basket] = number(fields['net'])
+                    kind, entries, filled = close_plan_metrics(fields, selected.get(basket))
+                    plan_metrics[kind] += 1
+                    plan_metrics['selected_entries'] += entries
+                    plan_metrics['filled_entries'] += filled
                 elif event == 'BASKET_CENSORED':
                     censored.add(basket)
             except (KeyError, ValueError, InvalidOperation, TypeError) as exc:
@@ -190,6 +236,7 @@ def analyze(stream):
         issue('Closed and censored identities overlap')
     return {'schema':schema, 'rows':rows, 'integrity_ok':not errors, 'errors':errors,
             'closed_baskets':len(closed), 'censored_baskets':len(censored),
+            'closed_plan_metrics':plan_metrics,
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
             'events':dict(counts), 'incomplete_searches':incomplete_searches,
             'equity_drawdown':None, 'economic_qualified':False}

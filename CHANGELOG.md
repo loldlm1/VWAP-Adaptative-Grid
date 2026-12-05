@@ -12,6 +12,8 @@
 
 - #60: compact operational Main with secondary Info, selected-entry count, distinct estimated broker lock and background chart overlays; prioritize selected entries and protective levels without changing prices or decisions. Native visual and trade parity pending.
 
+- #61: additive selected-entry close metrics and backward-compatible validation/reconstruction of historical sparse geometry. Preserve historical depth-based fields, no trading changes. Focused grid/reentry/risk audit recorded in tracker; native telemetry and parity QA pending.
+
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 
 - #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).

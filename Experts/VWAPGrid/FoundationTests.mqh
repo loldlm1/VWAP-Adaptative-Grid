@@ -414,6 +414,18 @@ void ExitPolicyStateScenarios()
 // --- Research export scenarios ---
 void ResearchScenarios()
   {
+   VGPlan plan; ZeroMemory(plan);
+   plan.depth=6; plan.selected_mask=33; // First and sixth real levels.
+   Check(VGRClosedPlanFields(plan,6,2)==
+         "planned=6;reached=6;filled=2;fill_ratio=0.3333333333;planned_depth=6;planned_entries=2;selected_fill_ratio=1.0000000000",
+         "Research sparse close preserves depth and counts selected fills");
+   Check(VGRClosedPlanFields(plan,3,1)==
+         "planned=6;reached=3;filled=1;fill_ratio=0.1666666667;planned_depth=6;planned_entries=2;selected_fill_ratio=0.5000000000",
+         "Research structural pressure differs from selected fill ratio");
+   plan.depth=3; plan.selected_mask=0;
+   Check(VGRClosedPlanFields(plan,2,2)==
+         "planned=3;reached=2;filled=2;fill_ratio=0.6666666667;planned_depth=3;planned_entries=3;selected_fill_ratio=0.6666666667",
+         "Research contiguous legacy close retains the old denominator");
    VGRExcursion x;
    ZeroMemory(x);
    VGRObserveNet(x,1000,true,-5.0);

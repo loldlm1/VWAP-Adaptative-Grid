@@ -112,3 +112,5 @@
 
 - **Public timeframe profile (#58):** INTRADAY D1/H4/M15 or SCALPER H8/H1/M3. Custom overrides are no longer public; stored historical triplets remain part of durable basket compatibility.
 - **Preset normalization:** explicit conversion of a known preset into the supported public configuration, reporting retired fields and requiring confirmation for behavior-changing defaults or unsupported custom triplets. Not an assurance of strategy equivalence.
+
+- **Selected fill ratio**: distinct confirmed filled levels divided by selected mask cardinality (`planned_entries`), not structural depth (`planned_depth`). Historical close `planned` / `fill_ratio` retain depth semantics. Unknown historical cardinality is not assumed to be depth.
