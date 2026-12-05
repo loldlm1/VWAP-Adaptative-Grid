@@ -2,7 +2,16 @@
 #define VWAP_GRID_PIVOTS_MQH
 #include "State.mqh"
 
-#define VG_MAX_PIVOTS 9
+#define VG_LEGACY_MAX_PIVOTS 9
+#define VG_MAX_PIVOTS 17
+struct VGLegacyPivotLadder
+  {
+   datetime period;
+   datetime source;
+   int count;
+   double prices[VG_LEGACY_MAX_PIVOTS];
+  };
+
 struct VGPivotLadder
   {
    datetime period;
@@ -32,7 +41,7 @@ bool VGInsertPivot(VGPivotLadder &out,const double price,const double tick_size)
       at++;
      }
    if(at<out.count && MathAbs(out.prices[at]-normalized)<tick_size*0.5) return true;
-   if(out.count>=VG_MAX_PIVOTS) return false;
+   if(out.count>=VG_LEGACY_MAX_PIVOTS) return false;
    for(int i=out.count;i>at;i--) out.prices[i]=out.prices[i-1];
    out.prices[at]=normalized;
    out.count++;

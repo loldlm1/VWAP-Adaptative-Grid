@@ -5,7 +5,7 @@
 
 #define VG_VISUAL_SEGMENTS 360
 #define VG_FREEZE_BOXES 64
-#define VG_PANEL_MAX_ROWS 36
+#define VG_PANEL_MAX_ROWS 42
 
 const color VG_BACKGROUND=C'44,45,50';
 const color VG_PANEL=C'31,33,38';
@@ -51,7 +51,8 @@ class CVGDashboard
   {
 private:
    bool m_enabled,m_tester,m_minimized,m_dirty,m_details;
-   int m_panel_height,m_row_step,m_row_font;
+   int m_panel_page,m_panel_pages;
+   int m_panel_height,m_row_step,m_row_font,m_panel_width;
    string m_prefix,m_pref;
    int m_x,m_y,m_digits,m_segment,m_freeze_id;
    ulong m_last_refresh;
@@ -103,7 +104,11 @@ private:
       ObjectSetInteger(0,n,OBJPROP_HIDDEN,true);
       ObjectSetInteger(0,n,OBJPROP_SELECTABLE,false);
       ObjectSetInteger(0,n,OBJPROP_SELECTED,false);
-      ObjectSetInteger(0,n,OBJPROP_BACK,false);
+      // Price/time overlays belong behind foreground panel controls. Z-order
+      // controls click priority, not the visual stacking of chart objects.
+      const ENUM_OBJECT kind=m_cache[i].type;
+      ObjectSetInteger(0,n,OBJPROP_BACK,kind==OBJ_HLINE || kind==OBJ_TEXT ||
+                       kind==OBJ_TREND || kind==OBJ_RECTANGLE);
       m_cache[i].visible=true;
       m_cache[i].text="";
       m_cache[i].shade=clrNONE;
@@ -257,9 +262,9 @@ private:
      {
       const string r=IntegerToString(row);
       const int y=m_y+30+row*m_row_step;
-      Label("row_l"+r,m_x+10,y,data.label,data.heading ? VG_UI_SECTION : VG_UI_LABEL,m_row_font);
+      Label("row_l"+r,m_x+10,y,Short(data.label,m_panel_width<300 ? 17 : 24),data.heading ? VG_UI_SECTION : VG_UI_LABEL,m_row_font);
       if(data.heading) DeleteKey("row_v"+r);
-      else Label("row_v"+r,m_x+146,y,data.value,data.shade,m_row_font);
+      else Label("row_v"+r,m_x+(m_panel_width<300 ? 106 : 132),y,Short(data.value,m_panel_width<300 ? 20 : 29),data.shade,m_row_font);
      }
 
    string BasketPhase(const VGBasketView &basket)
@@ -280,6 +285,7 @@ private:
 
    string PlanningName(const VGBasketView &basket)
      {
+      if(basket.planning_policy==ADAPTIVE_17) return "ADAPTIVE 17";
       if(basket.planning_policy==RECOVERY_EFFICIENT) return "RECOVERY EFFICIENT";
       if(basket.requested_policy==RECOVERY_EFFICIENT && basket.planning_policy==RISK_NORMALIZED)
          return "NORMALIZED (fallback)";
@@ -317,15 +323,30 @@ private:
    void GeometryRows(VGPanelRow &rows[],int &n,const VGBasketView &basket,
                      const VGVWAPSnapshot &micro)
      {
+      if(basket.requested_policy==ADAPTIVE_17)
+        {
+         AddRow(rows,n,"Add control",basket.add_control);
+         AddRow(rows,n,"Cost quality",EnumToString(basket.cost_quality));
+         AddRow(rows,n,"Reserve / ceiling",RiskAmount(basket.reserved_risk)+" / "+RiskAmount(basket.strategy_ceiling));
+         if(basket.active)
+           {
+            AddRow(rows,n,"Plan / fills",IntegerToString(VGPlannedCount(basket.plan))+" / "+IntegerToString(basket.executed));
+            if(m_details)
+              {
+               AddRow(rows,n,"Frozen RBR / NRD",RiskAmount(basket.geometry_rbr)+" / "+RiskAmount(basket.geometry_nrd));
+               AddRow(rows,n,"Frozen NSC / ASE",RiskAmount(basket.geometry_nsc)+" / "+RiskAmount(basket.geometry_ase));
+              }
+           }
+         else AddRow(rows,n,"Pivot volatility",basket.current_extended.classified ? "READY" : "WARMUP");
+         return;
+        }
       if(basket.requested_policy!=RECOVERY_EFFICIENT) return;
       string rule=(basket.geometry_rule==RECOVERY_FIRST ? "RECOVERY FIRST" :
                    (basket.geometry_rule==COVERAGE_FIRST ? "COVERAGE FIRST" : "SPACING FIRST"));
       AddRow(rows,n,"Rule / multi",rule+" / "+(basket.prefer_multi_entry ? "YES" : "NO"));
       if(!basket.active)
         {
-         const double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
-         const bool ready=micro.valid && micro.observations>=10 && VGValidNumber(tick) &&
-                          tick>0.0 && VGValidNumber(micro.sigma) && micro.sigma>=tick;
+         const bool ready=basket.volatility_ready;
          AddRow(rows,n,"Volatility",ready ? "READY" : "WARMUP",ready ? VG_UI_POSITIVE : VG_UI_WARNING);
          return;
         }
@@ -353,9 +374,6 @@ private:
          IntegerToString(basket.protection.confirmed)+"/"+IntegerToString(basket.protection.members)+" confirmed" : "not active";
      }
 
-   color PanelDirection(const VG_DIRECTION direction)
-     { return direction==VG_BUY ? VG_UI_POSITIVE : (direction==VG_SELL ? VG_UI_NEGATIVE : VG_UI_LABEL); }
-
    int BuildPanelRows(VGPanelRow &rows[],const VGVWAPSnapshot &macro,const VGVWAPSnapshot &micro,
                       const VGBasketView &basket,const VG_DIRECTION direction,
                       const VGRegimeDecision &regime,const string regime_name)
@@ -363,7 +381,7 @@ private:
       int n=0;
       const bool flat=(basket.phase==VG_FLAT);
       const bool normalized=VGNormalizedPolicy(basket.planning_policy);
-      const bool geometry=(basket.requested_policy==RECOVERY_EFFICIENT);
+      const bool geometry=(basket.requested_policy==RECOVERY_EFFICIENT || basket.requested_policy==ADAPTIVE_17);
       const bool adaptive=(basket.exit_policy==ADAPTIVE);
       const string account=m_tester ? "TESTER" :
          (AccountInfoInteger(ACCOUNT_TRADE_MODE)==ACCOUNT_TRADE_MODE_DEMO ? "DEMO" : "REAL");
@@ -377,12 +395,24 @@ private:
         {
          Section(rows,n,"MARKET / DIAGNOSTICS");
          AddRow(rows,n,"Mode",account+" / HEDGING");
+         AddRow(rows,n,"Profile",basket.profile_name);
          AddRow(rows,n,"Macro / regime",DirectionName(direction)+" / "+regime_name,regime_color);
-         AddRow(rows,n,"VWAP M / m",vwap);
+         AddRow(rows,n,"Macro/Pivot/Micro",EnumToString(basket.macro_tf)+"/"+EnumToString(basket.pivot_tf)+"/"+EnumToString(basket.micro_tf));
+         AddRow(rows,n,"VWAP Macro / Pivot",vwap);
          AddRow(rows,n,"KER / BW / P80",regime.known ?
             DoubleToString(regime.adverse_ker,2)+" / "+DoubleToString(regime.expansion,5)+" / "+DoubleToString(regime.p80,5) : "warming up");
-         AddRow(rows,n,"Cost estimate",basket.cost_known ? "ESTIMATED" : "PROVISIONAL",
+         AddRow(rows,n,"Cost estimate",basket.cost_quality==VG_COST_UNAVAILABLE ? "UNAVAILABLE" : (basket.cost_known ? "ESTIMATED" : "PROVISIONAL"),
                 basket.cost_known ? VG_UI_LABEL : VG_UI_WARNING);
+         if(basket.requested_policy==ADAPTIVE_17 || basket.memory_buy+basket.memory_sell>0 || !basket.memory_ready)
+           {
+            Section(rows,n,"STRUCTURAL MEMORY");
+            AddRow(rows,n,"State",basket.memory_status,basket.memory_status=="READY" ? VG_UI_VALUE : VG_UI_WARNING);
+            AddRow(rows,n,"BUY / SELL",basket.memory_ready ? IntegerToString(basket.memory_buy)+" / "+IntegerToString(basket.memory_sell) : "n/a");
+            if(basket.memory_ready && basket.memory_buy>0)
+               AddRow(rows,n,"BUY I / R",Price(basket.memory_buy_i)+" / "+Price(basket.memory_buy_r)+" "+StringSubstr(basket.memory_buy_cause,14));
+            if(basket.memory_ready && basket.memory_sell>0)
+               AddRow(rows,n,"SELL I / R",Price(basket.memory_sell_i)+" / "+Price(basket.memory_sell_r)+" "+StringSubstr(basket.memory_sell_cause,14));
+           }
          Section(rows,n,"PLAN / VALUATION");
          AddRow(rows,n,"Policy",PlanningName(basket));
          GeometryRows(rows,n,basket,micro);
@@ -404,6 +434,7 @@ private:
             AddRow(rows,n,"Plan loss / margin",RiskAmount(basket.planned_loss)+" / "+RiskAmount(basket.planned_margin));
             Section(rows,n,"BASKET / PROTECTION");
             AddRow(rows,n,"Phase",BasketPhase(basket),phase_color);
+            AddRow(rows,n,"Exposure",DoubleToString(basket.volume,2)+" lots");
             AddRow(rows,n,"Floating / net",basket.net_known ? Money(basket.floating)+" / "+Money(basket.net) : "n/a");
             AddRow(rows,n,adaptive ? "BE / activation" : "BE / TP",Price(basket.be)+" / "+Price(basket.tp));
             AddRow(rows,n,"Stop / invalidation",Price(basket.trail)+" / "+Price(basket.invalidation));
@@ -420,44 +451,41 @@ private:
          return n;
         }
 
-      Section(rows,n,"MARKET");
-      AddRow(rows,n,"Macro direction",DirectionName(direction),PanelDirection(direction));
-      AddRow(rows,n,"Regime",regime_name,regime_color);
-      AddRow(rows,n,"VWAP M / m",vwap);
-      Section(rows,n,"PLANNING");
-      AddRow(rows,n,"Policy",PlanningName(basket),VG_UI_SECTION);
-      GeometryRows(rows,n,basket,micro);
-      if(flat || !basket.active)
+      // Main is an operational summary, not a second diagnostics page.
+      // All amounts are read-only estimates; unknowns are never shown as zero.
+      AddRow(rows,n,"Profile",basket.profile_name+" "+
+             StringSubstr(EnumToString(basket.macro_tf),7)+"/"+
+             StringSubstr(EnumToString(basket.pivot_tf),7)+"/"+
+             StringSubstr(EnumToString(basket.micro_tf),7));
+      AddRow(rows,n,"Market",DirectionName(direction)+" / "+regime_name,regime_color);
+      AddRow(rows,n,"Basket",(basket.active ? DirectionName(basket.plan.direction)+" / " : "")+
+             BasketPhase(basket),phase_color);
+      if(basket.memory_status!="READY") AddRow(rows,n,"Memory",basket.memory_status,VG_UI_WARNING);
+      if(!basket.active)
         {
-         AddRow(rows,n,"Exit policy",ExitName(basket));
-         AddRow(rows,n,"Phase",BasketPhase(basket),phase_color);
-         AddRow(rows,n,"Mode",account+" / HEDGING");
+         AddRow(rows,n,"Strategy",PlanningName(basket));
+         if(basket.requested_policy==ADAPTIVE_17 && basket.cost_quality!=VG_COST_KNOWN)
+            AddRow(rows,n,"Costs",basket.cost_quality==VG_COST_PROVISIONAL ? "LEARNING" : "UNAVAILABLE",VG_UI_WARNING);
          return n;
         }
-      if(!geometry) AddRow(rows,n,"Max / plan / fills",DepthText(basket));
+      AddRow(rows,n,"Net P/L",basket.net_known ? Money(basket.net) : "n/a",
+             !basket.net_known ? VG_UI_LABEL : (basket.net<0.0 ? VG_UI_NEGATIVE : VG_UI_POSITIVE));
+      AddRow(rows,n,"Grid fills",IntegerToString(basket.executed)+" / "+IntegerToString(VGPlannedCount(basket.plan)));
       if(normalized)
-        {
-         AddRow(rows,n,"Budget / live risk",RiskAmount(basket.risk_budget)+" / "+RiskAmount(basket.actual_risk),
-                basket.risk_overrun ? VG_UI_NEGATIVE : VG_UI_VALUE);
-         AddRow(rows,n,"Remaining plan",RemainingText(basket),basket.remaining_stale ? VG_UI_LABEL : VG_UI_VALUE);
-        }
-      else AddRow(rows,n,"Plan loss / margin",RiskAmount(basket.planned_loss)+" / "+RiskAmount(basket.planned_margin));
-      Section(rows,n,"BASKET");
-      AddRow(rows,n,"Phase",BasketPhase(basket),phase_color);
-      AddRow(rows,n,"Exposure / net",DoubleToString(basket.volume,2)+" lots / "+
-             (basket.net_known ? Money(basket.net) : "n/a"),
-             basket.net_known ? (basket.net<0.0 ? VG_UI_NEGATIVE : VG_UI_POSITIVE) : VG_UI_LABEL);
-      Section(rows,n,"PROTECTION");
-      AddRow(rows,n,"Exit policy",ExitName(basket));
+         AddRow(rows,n,"Risk / budget",RiskAmount(basket.actual_risk)+" / "+RiskAmount(basket.risk_budget),
+                basket.risk_overrun ? VG_UI_NEGATIVE : (VGValidNumber(basket.actual_risk) ? VG_UI_VALUE : VG_UI_WARNING));
+      else AddRow(rows,n,"Plan loss",RiskAmount(basket.planned_loss));
+      if(basket.requested_policy==ADAPTIVE_17)
+         AddRow(rows,n,"Additions",basket.add_control,basket.add_control=="ACTIVE" ? VG_UI_VALUE : VG_UI_WARNING);
       if(adaptive && basket.profit_active)
         {
-         AddRow(rows,n,"Peak / lock target",Money(basket.protection.peak)+" / "+Money(basket.protection.desired),VG_UI_WARNING);
-         AddRow(rows,n,"Group / broker lock",Money(basket.protection.group_net)+" / "+Money(basket.protection.broker_net));
-         AddRow(rows,n,"Broker SL sync",SyncText(basket),
-                basket.protection.confirmed<basket.protection.members ? VG_UI_WARNING : VG_UI_POSITIVE);
+         const bool synced=basket.protection.members>0 && basket.protection.confirmed==basket.protection.members;
+         AddRow(rows,n,"Protection",synced ? "ACTIVE / SYNCED" : "ACTIVE / PENDING",synced ? VG_UI_POSITIVE : VG_UI_WARNING);
+         AddRow(rows,n,"Broker lock est.",Money(basket.protection.broker_net),
+                VGValidNumber(basket.protection.broker_net) && synced ? VG_UI_VALUE : VG_UI_WARNING);
         }
-      else AddRow(rows,n,adaptive ? "BE / activation" : "BE / TP",Price(basket.be)+" / "+Price(basket.tp));
-      AddRow(rows,n,"Stop / invalidation",Price(basket.trail)+" / "+Price(basket.invalidation));
+      else AddRow(rows,n,"Protection",basket.trailing_armed ? "TRAILING" : "WAITING",
+                  basket.trailing_armed ? VG_UI_POSITIVE : VG_UI_LABEL);
       return n;
      }
 
@@ -486,12 +514,14 @@ private:
       const int i=Find(key,OBJ_HLINE);
       if(Ensure(i,time,price))
         { Move(i,time,price); Shade(i,shade); LineStyle(i,width,style); }
+      // Keep the reference line but remove unnecessary labels on Main.
+      if(label=="") { DeleteKey(key+"_txt"); return; }
       const int j=Find(key+"_txt",OBJ_TEXT);
       if(j<0) return;
       const bool fresh=!m_cache[j].visible;
       if(!Ensure(j,time,price)) return;
       if(fresh) ObjectSetInteger(0,m_cache[j].name,OBJPROP_ANCHOR,ANCHOR_LEFT_LOWER);
-      Move(j,time,price); Font(j,9); Shade(j,shade); Text(j,label);
+      Move(j,time,price); Font(j,8); Shade(j,shade); Text(j,label);
      }
 
    void Segment(const string key,const datetime a,const double x,const datetime b,const double y,
@@ -592,7 +622,7 @@ private:
      {
       const int w=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS);
       const int h=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS);
-      m_x=(int)MathMax(0,MathMin(m_x,MathMax(0,w-350)));
+      m_x=(int)MathMax(0,MathMin(m_x,MathMax(0,w-m_panel_width)));
       m_y=(int)MathMax(0,MathMin(m_y,MathMax(0,h-PanelHeight())));
      }
 
@@ -621,8 +651,8 @@ public:
       m_pref=StringFormat("VGvis_%I64d_%I64u_%I64u",AccountInfoInteger(ACCOUNT_LOGIN),magic,hash);
       // Terminal global variable names are limited to 63 characters.
       if(StringLen(m_pref)>58) m_pref=StringSubstr(m_pref,0,58);
-      m_x=12; m_y=24; m_minimized=false; m_details=false;
-      m_panel_height=222; m_row_step=18; m_row_font=9;
+      m_x=12; m_y=24; m_minimized=false; m_details=false; m_panel_page=0; m_panel_pages=1;
+      m_panel_height=222; m_row_step=18; m_row_font=9; m_panel_width=350;
       if(!m_tester)
         {
          if(GlobalVariableCheck(m_pref+".x")) m_x=(int)GlobalVariableGet(m_pref+".x");
@@ -674,83 +704,108 @@ public:
       m_view_deviation=deviation; m_view_signal=signal_status;
       const datetime minute=VGAnchor(now,PERIOD_M1);
       VWAPLines(minute,macro,micro,deviation);
-      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,"Macro VWAP",minute,VG_INFO,1,STYLE_DOT);
-      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,"Micro VWAP",minute,VG_ACCENT,1,STYLE_DOT);
-      Horizontal("upper_now",micro.valid ? micro.value+deviation*micro.sigma : EMPTY_VALUE,"Upper",minute,VG_MUTED,1,STYLE_DOT);
-      Horizontal("lower_now",micro.valid ? micro.value-deviation*micro.sigma : EMPTY_VALUE,"Lower",minute,VG_MUTED,1,STYLE_DOT);
+      Horizontal("macro_now",macro.valid ? macro.value : EMPTY_VALUE,"VWAP "+StringSubstr(EnumToString(basket.macro_tf),7),minute,VG_INFO,1,STYLE_DOT);
+      Horizontal("micro_now",micro.valid ? micro.value : EMPTY_VALUE,"VWAP "+StringSubstr(EnumToString(basket.pivot_tf),7),minute,VG_ACCENT,1,STYLE_DOT);
+      Horizontal("upper_now",micro.valid ? micro.value+deviation*micro.sigma : EMPTY_VALUE,m_details ? "Upper" : "",minute,VG_MUTED,1,STYLE_DOT);
+      Horizontal("lower_now",micro.valid ? micro.value-deviation*micro.sigma : EMPTY_VALUE,m_details ? "Lower" : "",minute,VG_MUTED,1,STYLE_DOT);
       Freeze(now,regime_name=="FREEZE");
       // Current and frozen structure are independently owned; do not draw a
       // second identical ladder when a basket still uses the current period.
       const bool same=basket.active && VGSameLadder(ladder,basket.plan.ladder);
+      string invalid_label="Invalidation";
       for(int i=0;i<VG_MAX_PIVOTS;i++)
         {
          const string k=IntegerToString(i);
          if(i<ladder.count && !same)
-            Horizontal("current"+k,ladder.prices[i],"P"+IntegerToString(i+1),minute,VG_MUTED,1,STYLE_DOT);
+           {
+            string current="P"+IntegerToString(i+1);
+            string semantic="";
+            if(i<basket.current_extended.count && basket.current_extended.period==ladder.period)
+               for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
+                  if(basket.current_extended.slot_index[slot]==i) semantic+=(semantic=="" ? "" : "/")+VGExtendedLabel(slot);
+            if(semantic!="") current=semantic;
+            Horizontal("current"+k,ladder.prices[i],(!basket.active || m_details) ? current : "",minute,VG_MUTED,1,STYLE_DOT);
+           }
          else { DeleteKey("current"+k); DeleteKey("current"+k+"_txt"); }
          if(basket.active && i<basket.plan.ladder.count)
            {
-            string label="Frozen P"+IntegerToString(i+1);
-            color shade=VG_INFO;
+            string label=m_details ? "F P"+IntegerToString(i+1) : "";
+            string semantic="";
+            if(basket.planning_policy==ADAPTIVE_17 && i<basket.extended.count)
+               for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
+                  if(basket.extended.slot_index[slot]==i) semantic+=(semantic=="" ? "" : "/")+VGExtendedLabel(slot);
+            color shade=VG_MUTED;
+            int line_width=1;
+            ENUM_LINE_STYLE line_style=STYLE_DOT;
             for(int level=1;level<=basket.plan.depth;level++)
                if(VGLevelIndex(basket.plan,level)==i)
                  {
-                  label="L"+IntegerToString(level);
+                  const string entry="E"+IntegerToString(level);
                   const int bit=1<<(level-1);
-                  if(!VGLevelSelected(basket.plan,level)) { label+=" EXCLUDED"; shade=VG_MUTED; }
-                  else if((basket.filled_mask&bit)!=0) { label+=" FILLED"; shade=DirectionColor(basket.plan.direction); }
-                  else if(level<basket.deepest) { label+=" RETIRED"; shade=VG_MUTED; }
-                  else if((basket.missed_mask&bit)!=0 || level<=basket.depth) { label+=" MISSED"; shade=VG_HIGHLIGHT; }
-                  else label+=" READY";
+                  if(!VGLevelSelected(basket.plan,level)) label=m_details ? entry+" excluded" : "";
+                  else if((basket.filled_mask&bit)!=0)
+                    { label=entry+" filled"; shade=DirectionColor(basket.plan.direction); line_width=2; line_style=STYLE_SOLID; }
+                  else if(level<basket.deepest) label=m_details ? entry+" retired" : "";
+                  else if((basket.missed_mask&bit)!=0 || level<=basket.depth)
+                    { label=entry+" missed"; shade=VG_HIGHLIGHT; line_style=STYLE_DASH; }
+                  else { label=entry+" ready"; shade=VG_INFO; line_style=STYLE_DASH; }
                  }
-            if(i==basket.plan.invalidation_index) label="Frozen boundary";
-            Horizontal("frozen"+k,basket.plan.ladder.prices[i],label,minute,shade,1,STYLE_DASH);
+            // The dedicated invalidation overlay already renders this exact price.
+            if(i==basket.plan.invalidation_index && basket.invalidation_valid)
+              {
+               if(m_details && semantic!="") invalid_label=semantic+" invalidation";
+               DeleteKey("frozen"+k); DeleteKey("frozen"+k+"_txt"); continue;
+              }
+            if(m_details && semantic!="") label=semantic+(label=="" ? "" : " "+label);
+            Horizontal("frozen"+k,basket.plan.ladder.prices[i],label,minute,shade,line_width,line_style);
            }
          else { DeleteKey("frozen"+k); DeleteKey("frozen"+k+"_txt"); }
         }
-      const string estimate=(basket.cost_known ? " est. " : " provisional ");
-      Horizontal("be",basket.be_valid ? basket.be : EMPTY_VALUE,"BE"+estimate+Money(basket.be_net),minute,VG_HIGHLIGHT,2,STYLE_SOLID);
+      Horizontal("be",basket.be_valid ? basket.be : EMPTY_VALUE,m_details ? "BE "+Money(basket.be_net) : "",minute,VG_HIGHLIGHT,1,STYLE_DOT);
       const bool adaptive=(basket.exit_policy==ADAPTIVE);
-      Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,
-                 (adaptive ? "ACTIVATION TARGET" : "TP")+estimate+Money(basket.tp_net),minute,VG_BUY_COLOR,3,STYLE_SOLID);
-      Horizontal("trail",basket.trail_valid ? basket.trail : EMPTY_VALUE,
-                 (adaptive ? "GROUP LOCK" : "TRAIL")+estimate+
-                 Money(adaptive ? basket.protection.group_net : basket.trail_net),minute,VG_ACCENT,3,STYLE_SOLID);
-      Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,"INVALID"+estimate+Money(basket.invalidation_net),minute,VG_SELL_COLOR,3,STYLE_SOLID);
+      Horizontal("tp",basket.tp_valid ? basket.tp : EMPTY_VALUE,adaptive ? "Activation" : "TP",minute,VG_BUY_COLOR,2,STYLE_SOLID);
+      Horizontal("trail",basket.trail_valid ? basket.trail : EMPTY_VALUE,adaptive ? "Group stop" : "Trail",minute,VG_ACCENT,3,STYLE_SOLID);
+      Horizontal("invalid",basket.invalidation_valid ? basket.invalidation : EMPTY_VALUE,invalid_label,minute,VG_SELL_COLOR,3,STYLE_SOLID);
 
       VGPanelRow rows[VG_PANEL_MAX_ROWS];
-      const int count=BuildPanelRows(rows,macro,micro,basket,direction,regime,regime_name);
+      int count=BuildPanelRows(rows,macro,micro,basket,direction,regime,regime_name);
+      m_panel_width=(int)MathMax(230,MathMin(m_details ? 350 : 310,ChartGetInteger(0,CHART_WIDTH_IN_PIXELS)-12));
       // Fit the normal overview and diagnostics into modest chart heights.
       // At smaller sizes compress row spacing before clamping the panel.
       const int available=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS);
       m_row_step=(int)MathMax(14,MathMin(18,(available-66)/MathMax(1,count)));
       m_row_font=(m_row_step<17 ? 8 : 9);
+      const int capacity=(int)MathMax(1,(available-66)/m_row_step);
+      m_panel_pages=(int)MathMax(1,(count+capacity-1)/capacity);
+      m_panel_page=(int)MathMin(m_panel_page,m_panel_pages-1);
+      const int first=m_panel_page*capacity;
+      count=(int)MathMin(count-first,capacity);
       m_panel_height=66+count*m_row_step;
       Clamp();
-      Box("panel",m_x,m_y,350,PanelHeight(),VG_UI_SURFACE);
-      Box("header",m_x+1,m_y+1,280,23,VG_UI_HEADER,true);
-      Label("title",m_x+10,m_y+5,"VWAP ADAPTIVE GRID  |  v0.4.0",VG_UI_SECTION,10);
-      PanelButton("toggle",324,22,m_minimized ? "+" : "-");
+      Box("panel",m_x,m_y,m_panel_width,PanelHeight(),VG_UI_SURFACE);
+      Box("header",m_x+1,m_y+1,m_panel_width-70,23,VG_UI_HEADER,true);
+      Label("title",m_x+10,m_y+5,(m_panel_pages>1 || m_panel_width<300 ? "VG v0.5.0" : "VWAP GRID  |  v0.5.0"),VG_UI_SECTION,10);
+      PanelButton("toggle",m_panel_width-26,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {
-         DeleteKey("details");
+         DeleteKey("details"); DeleteKey("page");
          for(int i=0;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
          DeleteKey("status"); DeleteKey("signal");
         }
       else
         {
-         PanelButton("details",283,39,m_details ? "Main" : "Info");
-         for(int i=0;i<count;i++) PaintRow(i,rows[i]);
+         PanelButton("details",m_panel_width-67,39,m_details ? "Main" : "Info");
+         if(m_panel_pages>1) PanelButton("page",m_panel_width-109,40,IntegerToString(m_panel_page+1)+"/"+IntegerToString(m_panel_pages));
+         else DeleteKey("page");
+         for(int i=0;i<count;i++) PaintRow(i,rows[first+i]);
          for(int i=count;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
-         const bool urgent=basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
-         const string status=(basket.risk_overrun ? "RISK OVERRUN - ADDITIONS BLOCKED" :
-                              (basket.phase==VG_RECOVERY ? "RECOVERY REQUIRED: "+basket.status :
-                              (basket.phase==VG_CLOSING ? "CLOSING: "+basket.status : basket.status)));
+         const bool urgent=basket.memory_status!="READY" || basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
+         const string status=(basket.risk_overrun ? "RISK OVERRUN - ADDITIONS BLOCKED" : basket.status);
          const int footer=m_y+32+count*m_row_step;
-         Label("status",m_x+10,footer,Short(status,49),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);
-         Label("signal",m_x+10,footer+15,Short(signal_status,52),VG_UI_LABEL,8);
+         Label("status",m_x+10,footer,Short(status,m_panel_width<300 ? 32 : 49),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);
+         Label("signal",m_x+10,footer+15,Short(signal_status,m_panel_width<300 ? 34 : 52),VG_UI_LABEL,8);
         }
       if(m_dirty) { ChartRedraw(); m_dirty=false; }
      }
@@ -766,9 +821,14 @@ public:
         }
       else if(id==CHARTEVENT_OBJECT_CLICK && object==Name("details") && !m_minimized)
         {
-         m_details=!m_details;
+         m_details=!m_details; m_panel_page=0;
          ObjectSetInteger(0,object,OBJPROP_STATE,false);
          m_last_refresh=0;
+        }
+      else if(id==CHARTEVENT_OBJECT_CLICK && object==Name("page") && !m_minimized)
+        {
+         m_panel_page=(m_panel_page+1)%m_panel_pages;
+         ObjectSetInteger(0,object,OBJPROP_STATE,false); m_last_refresh=0;
         }
       else if(id==CHARTEVENT_OBJECT_DRAG && object==Name("header"))
         {

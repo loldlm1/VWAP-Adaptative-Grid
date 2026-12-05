@@ -8,6 +8,11 @@
 #include "Execution.mqh"
 #include "Planning.mqh"
 #include "MarketRegime.mqh"
+#include "Profiles.mqh"
+#include "ExtendedGeometry.mqh"
+#include "ExtendedPlanning.mqh"
+#include "DurableMemory.mqh"
+#include "StructuralClosure.mqh"
 
 // --- Shared assertions and fixtures ---
 int g_failures=0;
@@ -297,15 +302,34 @@ void PressureTrailingScenarios()
 
 void RecoveryScenarios()
   {
+   VGPlan plan; ZeroMemory(plan);
+   plan.ladder.count=9; plan.direction=VG_BUY; plan.start=7;
+   plan.depth=7; plan.invalidation_index=0;
    int mask=0,deepest=0;
-   Check(VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1 && deepest==1,
+   Check(VGRegisterLevel(plan,1,mask,deepest) && VGCountLevels(mask)==1 && deepest==1,
          "First real fill consumes one structural level");
-   Check(!VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1,
+   Check(!VGRegisterLevel(plan,1,mask,deepest) && VGCountLevels(mask)==1,
          "Multiple deals or repeated reconciliation cannot consume a level twice");
-   Check(VGRegisterLevel(5,mask,deepest) && VGCountLevels(mask)==2 && deepest==5 && mask==17,
+   Check(VGRegisterLevel(plan,5,mask,deepest) && VGCountLevels(mask)==2 && deepest==5 && mask==17,
          "Missed levels do not inflate executed count");
-   Check(!VGRegisterLevel(0,mask,deepest) && !VGRegisterLevel(10,mask,deepest) &&
-         VGCountLevels(mask)==2,"Invalid structural identities cannot change exposure count");
+   Check(!VGRegisterLevel(plan,0,mask,deepest) && !VGRegisterLevel(plan,10,mask,deepest) &&
+         VGCountLevels(mask)==2 && mask==17 && deepest==5,
+         "Invalid structural identities cannot change exposure count");
+
+   // A selected structural index can exceed both the legacy ladder size
+   // and the entry-count cap; excluded indices cannot count as exposure.
+   plan.ladder.count=17; plan.start=15; plan.depth=15; plan.invalidation_index=0;
+   plan.selected_mask=1 | (1<<9) | (1<<14);
+   mask=0; deepest=0;
+   Check(VGRegisterLevel(plan,1,mask,deepest) && VGRegisterLevel(plan,10,mask,deepest) &&
+         VGCountLevels(mask)==2 && mask==513 && deepest==10,
+         "Extended selected level above nine registers a distinct fill");
+   Check(!VGRegisterLevel(plan,10,mask,deepest) && !VGRegisterLevel(plan,9,mask,deepest) &&
+         !VGRegisterLevel(plan,16,mask,deepest) && !VGRegisterLevel(plan,18,mask,deepest) &&
+         !VGRegisterLevel(plan,-1,mask,deepest) && VGCountLevels(mask)==2 && mask==513 && deepest==10,
+         "Extended duplicate excluded and out-of-plan identities leave exposure unchanged");
+   Check(VGRegisterLevel(plan,15,mask,deepest) && VGCountLevels(mask)==3 && mask==16897 && deepest==15,
+         "Extended sparse execution count remains distinct from structural depth");
   }
 
 // --- Durable state and exit policy ---
@@ -313,7 +337,7 @@ void DurableStateScenarios()
   {
    VGBasketRecord r;
    ZeroMemory(r);
-   r.schema=7; r.phase=VG_FLAT; r.trail_reached=-1;
+   r.schema=8; r.phase=VG_FLAT; r.trail_reached=-1;
    Check(VGValidateBasketRecord(r),"Empty durable state is valid");
    r.phase=VG_ACTIVE; r.identity=123;
    r.plan.direction=VG_BUY; r.plan.start=6; r.plan.depth=6;
@@ -351,7 +375,7 @@ void ExitPolicyStateScenarios()
    ZeroMemory(c);
    c.macro_tf=PERIOD_D1; c.pivot_tf=PERIOD_H1; c.micro_tf=PERIOD_M3;
    c.pivot_type=Camarilla; c.entry_mode=BANDS; c.deviation=2.0;
-   c.max_levels=6; c.recovery_offset=2; c.trailing_offset=1; c.invalidation_offset=1; c.magic=1;
+   c.max_levels=6; c.recovery_offset=2; c.trailing_offset=1; c.invalidation_offset=1; c.magic=1; c.account_risk_percent=4.0;
    string reason;
    c.exit_policy=STRUCTURAL; c.profit_lock_percent=0.0;
    Check(VGValidateConfig(c,reason),"Structural ignores inactive lock percent");
@@ -373,7 +397,7 @@ void ExitPolicyStateScenarios()
    old.trailing_armed=true; old.trail_stop=100.0; old.trail_reached=1;
    old.sl_pending_ticket=1234; old.sl_pending_stop=100.0;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==7 && migrated.exit_policy==STRUCTURAL &&
+   Check(VGMigrateBasketV4(old,migrated) && migrated.schema==8 && migrated.exit_policy==STRUCTURAL &&
          migrated.identity==123 && migrated.ids[0]==1234 && migrated.volumes[0]==0.01 &&
          migrated.trailing_armed && migrated.trail_stop==100.0 && migrated.sl_pending_ticket==1234 &&
          migrated.sl_pending_stop==100.0 && !migrated.profit_active,
@@ -392,6 +416,18 @@ void ExitPolicyStateScenarios()
 // --- Research export scenarios ---
 void ResearchScenarios()
   {
+   VGPlan plan; ZeroMemory(plan);
+   plan.depth=6; plan.selected_mask=33; // First and sixth real levels.
+   Check(VGRClosedPlanFields(plan,6,2)==
+         "planned=6;reached=6;filled=2;fill_ratio=0.3333333333;planned_depth=6;planned_entries=2;selected_fill_ratio=1.0000000000",
+         "Research sparse close preserves depth and counts selected fills");
+   Check(VGRClosedPlanFields(plan,3,1)==
+         "planned=6;reached=3;filled=1;fill_ratio=0.1666666667;planned_depth=6;planned_entries=2;selected_fill_ratio=0.5000000000",
+         "Research structural pressure differs from selected fill ratio");
+   plan.depth=3; plan.selected_mask=0;
+   Check(VGRClosedPlanFields(plan,2,2)==
+         "planned=3;reached=2;filled=2;fill_ratio=0.6666666667;planned_depth=3;planned_entries=3;selected_fill_ratio=0.6666666667",
+         "Research contiguous legacy close retains the old denominator");
    VGRExcursion x;
    ZeroMemory(x);
    VGRObserveNet(x,1000,true,-5.0);
@@ -640,7 +676,7 @@ void RiskPolicyScenarios()
    VGBasketRecordV5 old; ZeroMemory(old);
    old.schema=5; old.phase=VG_FLAT; old.exit_policy=ADAPTIVE; old.profit_lock_percent=25.0;
    VGBasketRecord out;
-   Check(VGMigrateBasketV5(old,out) && out.schema==7 && out.planning_policy==LEGACY_PLAN &&
+   Check(VGMigrateBasketV5(old,out) && out.schema==8 && out.planning_policy==LEGACY_PLAN &&
          out.exit_policy==ADAPTIVE && out.profit_lock_percent==25.0 &&
          !out.initial_risk_known && out.risk_budget==0.0,"V5 migration preserves exit and does not invent normalized history");
    old.schema=4;
@@ -764,7 +800,9 @@ void FrozenGeometryScenarios()
          "Sparse SELL geometry mirrors BUY");
    VGBasketRecordV6 old; ZeroMemory(old);
    old.schema=6; old.phase=VG_ACTIVE; old.identity=7;
-   old.plan.ladder=ladder; old.plan.direction=VG_BUY; old.plan.start=6;
+   old.plan.ladder.period=ladder.period; old.plan.ladder.source=ladder.source; old.plan.ladder.count=ladder.count;
+   for(int i=0;i<VG_LEGACY_MAX_PIVOTS;i++) old.plan.ladder.prices[i]=ladder.prices[i];
+   old.plan.direction=VG_BUY; old.plan.start=6;
    old.plan.depth=3; old.plan.invalidation_index=3;
    old.base_lot=0.01; old.fixed_tp_max=2; old.recovery_offset=2; old.trailing_offset=1;
    old.trail_reached=-1; old.executed=1; old.deepest=1; old.reached=1;
@@ -773,7 +811,7 @@ void FrozenGeometryScenarios()
    old.loss_cap=20.0; old.risk_budget=20.0; old.initial_risk=15.0;
    old.initial_risk_known=true; old.structural_max=3;
    VGBasketRecord migrated;
-   Check(VGMigrateBasketV6(old,migrated) && migrated.schema==7 &&
+   Check(VGMigrateBasketV6(old,migrated) && migrated.schema==8 &&
          migrated.requested_policy==RISK_NORMALIZED && VGPlanMask(migrated.plan)==7 &&
          migrated.risk_budget==20.0 && !migrated.geometry_metrics_known && migrated.ids[0]==42,
          "V6 migration retains contiguous selection and normalized budget without invented metrics");
@@ -786,7 +824,7 @@ void FrozenGeometryScenarios()
    migrated.volatility_ready=true; migrated.geometry_metrics_known=true; migrated.planning_sigma=5.0;
    migrated.geometry_rbr=0.5; migrated.geometry_nrd=1.0; migrated.geometry_nsc=2.0;
    migrated.geometry_ase=0.6931471805599453; migrated.geometry_peak_lots=0.02;
-   Check(VGValidateBasketRecord(migrated),"Schema 7 retains a valid sparse active geometry and its frozen diagnostics");
+   Check(VGValidateBasketRecord(migrated),"Schema 8 retains a valid migrated sparse active geometry and its frozen diagnostics");
    migrated.pending_level=2; migrated.pending_time=D'2026.11.23 10:00:00';
    Check(!VGValidateBasketRecord(migrated),"Excluded persisted entry intent cannot authorize exposure");
    migrated.pending_level=3;
@@ -907,9 +945,392 @@ void GeometrySelectionScenarios()
          !VGVolatilityReady(micro,now,PERIOD_H1,3.0),"Readiness requires current anchor and usable tick-scale volatility");
   }
 
+// --- Profile resolution ---
+void ProfileResolutionScenarios()
+  {
+   VGConfig config; ZeroMemory(config);
+   config.deviation=2.5; config.initial_lot=0.0; config.recovery_offset=2;
+   config.invalidation_offset=1; config.magic=26112801; config.loss_cap=0.0;
+   config.max_grid_entries=7; config.profit_lock_percent=65.0;
+   config.grid_risk_percent=1.5; config.account_risk_percent=4.0;
+   string reason;
+   Check(VGResolvePublicConfig(INTRADAY,ADAPTIVE_17,config) && VGValidateConfig(config,reason) &&
+         config.macro_tf==PERIOD_D1 && config.pivot_tf==PERIOD_H4 && config.micro_tf==PERIOD_M15 && !config.custom_profile,
+         "Public INTRADAY profile resolves D1/H4/M15");
+   Check(VGResolvePublicConfig(SCALPER,ADAPTIVE_17,config) && VGValidateConfig(config,reason) &&
+         config.macro_tf==PERIOD_H8 && config.pivot_tf==PERIOD_H1 && config.micro_tf==PERIOD_M3 && !config.custom_profile,
+         "Public SCALPER profile resolves H8/H1/M3");
+   Check(config.planning_policy==ADAPTIVE_17 && config.exit_policy==ADAPTIVE && config.pivot_type==Camarilla &&
+         config.regime_filter && config.max_grid_entries==7 && config.profit_lock_percent==65.0 &&
+         config.deviation==2.5 && config.grid_risk_percent==1.5,
+         "ADAPTIVE_17 retains its applicable public settings and mandatory gates");
+   bool legacy_ok=true;
+   for(int policy=0;policy<3;policy++)
+     {
+      config.max_grid_entries=7; config.profit_lock_percent=65.0;
+      if(!VGResolvePublicConfig(SCALPER,(VG_PLANNING_POLICY)policy,config) || !VGValidateConfig(config,reason) ||
+         config.planning_policy!=(VG_PLANNING_POLICY)policy || config.exit_policy!=STRUCTURAL ||
+         config.pivot_type!=Camarilla || config.entry_mode!=BANDS || !config.regime_filter ||
+         config.max_levels!=6 || config.fixed_tp_max!=2 || config.trailing_offset!=1 ||
+         config.max_grid_entries!=8 || config.profit_lock_percent!=50.0 ||
+         config.geometry_rule!=COVERAGE_FIRST || !config.prefer_multi_entry ||
+         config.macro_tf!=PERIOD_H8 || config.pivot_tf!=PERIOD_H1 || config.micro_tf!=PERIOD_M3 ||
+         config.recovery_offset!=2 || config.invalidation_offset!=1 || config.grid_risk_percent!=1.5 ||
+         config.account_risk_percent!=4.0 || config.deviation!=2.5) legacy_ok=false;
+     }
+   Check(legacy_ok,"All legacy planners use internal defaults and compatible public settings");
+   Check(!VGResolvePublicConfig((VG_TIMEFRAME_PROFILE)2,ADAPTIVE_17,config) &&
+         !VGResolvePublicConfig(INTRADAY,(VG_PLANNING_POLICY)4,config),
+         "Invalid public profile or policy rejected without fallback");
+  }
+
+void ExtendedGeometryScenarios()
+  {
+   MqlRates previous; ZeroMemory(previous);
+   previous.time=D'2026.11.23 08:00:00'; previous.high=112.0; previous.low=88.0; previous.close=100.0;
+   const datetime anchor=previous.time+3600;
+   VGExtendedLadder ladder;
+   Check(VGBuildExtendedLadder(previous,anchor,0.1,ladder) && ladder.count==17 &&
+         MathAbs(ladder.prices[0]-60.4)<1e-8 && MathAbs(ladder.prices[7]-97.8)<1e-8 &&
+         ladder.prices[8]==100.0 && MathAbs(ladder.prices[9]-102.2)<1e-8 && MathAbs(ladder.prices[16]-139.6)<1e-8,
+         "Extended 8x8 preserves classic inner and experimental outer references");
+   VGVWAPSnapshot pivot; pivot.valid=true; pivot.anchor=anchor; pivot.value=100.0; pivot.sigma=4.4; pivot.observations=10;
+   Check(VGClassifyExtended(pivot,anchor+600,PERIOD_H1,2.0,ladder) &&
+         ladder.depth[8]==VG_NEAR && ladder.depth[0]==VG_FAR && ladder.depth[16]==VG_FAR &&
+         ladder.depth[5]==VG_NEAR && ladder.depth[11]==VG_NEAR,
+         "Symmetric tie across near boundary stays together in nearer class");
+   Check(VGExtendedZone(VG_BUY,100,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_BUY,90,100,90,110)==VG_MODERATE &&
+         VGExtendedZone(VG_BUY,110,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_BUY,111,100,90,110)==VG_EXCLUDED &&
+         VGExtendedZone(VG_SELL,100,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_SELL,110,100,90,110)==VG_MODERATE &&
+         VGExtendedZone(VG_SELL,90,100,90,110)==VG_SHALLOW && VGExtendedZone(VG_SELL,89,100,90,110)==VG_EXCLUDED,
+         "BUY and SELL boundary equality follows approved zones");
+   pivot.observations=9;
+   Check(!VGClassifyExtended(pivot,anchor+540,PERIOD_H1,2.0,ladder) && VGExtendedEligibleMask(ladder,VG_BUY)==0,
+         "Nine completed M1 observations cannot authorize extended exposure");
+   pivot.observations=10; VGClassifyExtended(pivot,anchor+600,PERIOD_H1,2.0,ladder);
+   VGVWAPSnapshot macro=pivot; macro.value=50.0;
+   CVGExtendedSignals signals; VGEntrySignal signal;
+   signals.Evaluate(106.0,106.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"First eligible extended quote seeds only");
+   signals.Evaluate(97.8,97.8,macro,ladder,true,signal);
+   Check(signal.direction==VG_BUY && MathAbs(signal.pivot-97.8)<1e-8,"BUY gap selects deepest crossed real price");
+   signals.Evaluate(97.8,97.8,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Stationary quote cannot replay crossing");
+   signals.Evaluate(106.0,106.0,macro,ladder,false,signal);
+   signals.Evaluate(95.0,95.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL,"Reopened gate cannot replay missed crossing");
+   Check(VGAdverseCross(VG_SELL,100.0,102.2,102.2) && !VGAdverseCross(VG_SELL,102.2,102.2,102.2) &&
+         !VGAdverseCross(VG_BUY,97.8,100.0,100.0),"Executable adverse equality is directional");
+   previous.high=100.1; previous.low=99.9;
+   Check(VGBuildExtendedLadder(previous,anchor,1.0,ladder)==false && ladder.count==1 && ladder.alias_mask[0]==131071,
+         "Collapsed executable slots retain aliases without synthetic levels");
+  }
+
+void StructuralMemoryScenarios()
+  {
+   VGPlan plan; ZeroMemory(plan);
+   plan.ladder.count=5; plan.ladder.period=100; plan.ladder.source=50;
+   for(int i=0;i<5;i++) plan.ladder.prices[i]=80.0+10.0*i;
+   plan.direction=VG_BUY; plan.start=2; plan.depth=1; plan.selected_mask=1; plan.invalidation_index=0;
+   VGStructuralCorridor buy,sell; VGStructuralMemory memory; ZeroMemory(memory);
+   Check(VGMakeCorridor(plan,1,1000,VG_STRUCTURAL_SL,buy) && buy.entry==100.0 &&
+         buy.invalidation==80.0 && buy.rearm==110.0 && VGMemoryAdd(memory,buy),
+         "Structural loss uses original full ladder including unselected favorable neighbor");
+   Check(VGCorridorContains(buy,VG_BUY,80.0) && VGCorridorContains(buy,VG_BUY,105.0) &&
+         !VGCorridorContains(buy,VG_BUY,110.0) && !VGCorridorContains(buy,VG_SELL,100.0) &&
+         !VGCorridorContains(buy,VG_BUY,79.0),"BUY corridor inclusive invalidation, exclusive recovery and directional");
+   plan.direction=VG_SELL; plan.invalidation_index=4;
+   Check(VGMakeCorridor(plan,2,1000,VG_STRUCTURAL_INTENT,sell) && sell.rearm==90.0 &&
+         VGCorridorContains(sell,VG_SELL,120.0) && VGCorridorContains(sell,VG_SELL,105.0) &&
+         !VGCorridorContains(sell,VG_SELL,90.0) && VGMemoryAdd(memory,sell),"SELL mirrored corridor and independent ownership");
+   plan.start=0;
+   VGStructuralCorridor missing;
+   Check(!VGMakeCorridor(plan,3,1000,VG_STRUCTURAL_SL,missing),"Missing frozen favorable reference never synthesized");
+   Check(VGMemoryAdd(memory,buy) && memory.count==2,"Repeated origin never duplicates a corridor");
+   VGStructuralCorridor overlap=buy; overlap.origin=3; overlap.rearm=120.0; overlap.entry=110.0;
+   Check(VGMemoryAdd(memory,overlap) && memory.count==3,"Overlapping thresholds remain independent");
+   Check(VGMemoryRearm(memory,110.0,111.0,1000)==0 && VGMemoryRearm(memory,109.0,110.0,1001)==0 &&
+         VGMemoryRearm(memory,110.0,109.0,1002)==0,"Closure tick, entry-side touch and invalid quote cannot rearm");
+   Check(VGMemoryRearm(memory,110.0,111.0,1003)==1 && memory.count==2 &&
+         VGMemoryBlocked(memory,VG_BUY,100.0) && VGMemoryBlocked(memory,VG_SELL,100.0),"One recovered BUY does not clear overlapping or SELL memory");
+   Check(VGMemoryRearm(memory,89.0,90.0,1004)==1 && memory.count==1 &&
+         !VGMemoryBlocked(memory,VG_SELL,100.0),"SELL rearms on executable Ask equality");
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=5; ladder.classified=true;
+   for(int i=0;i<5;i++) { ladder.prices[i]=80.0+10.0*i; ladder.buy_zone[i]=VG_DEEP; ladder.sell_zone[i]=VG_DEEP; }
+   VGVWAPSnapshot macro; ZeroMemory(macro); macro.valid=true; macro.value=50.0;
+   CVGExtendedSignals signals; VGEntrySignal signal;
+   ZeroMemory(memory); VGMemoryAdd(memory,buy);
+   int blocked=VGMemoryBlockedMask(memory,VG_BUY,ladder.prices,ladder.count);
+   signals.Evaluate(125,125,macro,ladder,true,signal,blocked);
+   signals.Evaluate(95,95,macro,ladder,true,signal,blocked);
+   Check(signal.direction==VG_BUY && signal.pivot==110.0,"Blocked deepest references removed before crossed eligible selection");
+   signals.Evaluate(105,105,macro,ladder,true,signal,blocked);
+   signals.Evaluate(95,95,macro,ladder,true,signal,blocked);
+   Check(signal.direction==VG_NEUTRAL,"All crossed references blocked; no uncrossed fallback");
+   VGMemoryRearm(memory,110,110,1005); signals.Reset();
+   signals.Evaluate(95,95,macro,ladder,true,signal,0);
+   Check(signal.direction==VG_NEUTRAL,"Release seeds only; no replay");
+   signals.Evaluate(105,105,macro,ladder,true,signal,0);
+   signals.Evaluate(95,95,macro,ladder,true,signal,0);
+   Check(signal.direction==VG_BUY && signal.pivot==100.0,"Subsequent independent fresh adverse cross permitted");
+   ZeroMemory(memory);
+   bool full=true;
+   for(int i=0;i<VG_MEMORY_CAPACITY;i++) { buy.origin=i+1; if(!VGMemoryAdd(memory,buy)) full=false; }
+   buy.origin=VG_MEMORY_CAPACITY+1;
+   Check(full && !VGMemoryAdd(memory,buy) && memory.count==VG_MEMORY_CAPACITY && memory.records[0].origin==1,
+         "Capacity never evicts an active record");
+  }
+
+void StructuralStoreScenarios()
+  {
+   const string path=StringFormat("VG_A03_test_%I64d_%I64u.bin",ChartID(),GetTickCount64());
+   const ulong scope=12345;
+   VGBasketRecord flat,loaded; VGInitFlatRecord(flat);
+   VGStructuralMemory memory,restored; ZeroMemory(memory); ZeroMemory(restored);
+   VGCloseEvidence proof,read_proof; ZeroMemory(proof); ZeroMemory(read_proof);
+   VGStructuralCorridor c; ZeroMemory(c); c.origin=7; c.closed_ms=1000; c.direction=VG_BUY;
+   c.cause=VG_STRUCTURAL_SL; c.entry=100; c.invalidation=90; c.rearm=110;
+   VGMemoryAdd(memory,c); memory.last_handoff=7;
+   long generation=0,read_generation=0; bool basket_valid=false;
+   Check(VGSaveMemoryState(path,0,scope,generation,flat,memory,proof) && generation==1 &&
+         VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) && basket_valid &&
+         read_generation==1 && restored.count==1 && VGMemoryBlocked(restored,VG_BUY,100),
+         "Schema 9 state round trip restores frozen corridor and generation");
+   Check(!VGLoadMemoryState(path,0,scope+1,read_generation,loaded,restored,read_proof,basket_valid),
+         "Memory ownership mismatch cannot restore admission state");
+   VGMemoryRearm(memory,110,110,1001);
+   Check(VGSaveMemoryState(path,0,scope,generation,flat,memory,proof) && generation==2 &&
+         VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) && restored.count==0 &&
+         restored.last_handoff==7 && VGMemoryAdd(restored,c) && restored.count==0,
+         "Durable rearm retains completed origin checkpoint without resurrection");
+   c.origin=8; VGMemoryAdd(memory,c); memory.last_handoff=8;
+   Check(VGPrepareMemoryState(path,0,scope,generation,flat,memory,proof) &&
+         VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         read_generation==3 && restored.count==1 && restored.records[0].origin==8,
+         "Restart finishes a complete sealed prepared generation exactly once");
+   generation=read_generation;
+   Check(VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         read_generation==3 && restored.count==1,"Repeated restore cannot repeat prepared handoff");
+   // The old marker remains independently available after an interrupted unsealed write.
+   const int incomplete=FileOpen(path+".tmp",FILE_BIN|FILE_WRITE);
+   if(incomplete!=INVALID_HANDLE) { FileWriteInteger(incomplete,9); FileClose(incomplete); }
+   Check(incomplete!=INVALID_HANDLE && !VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         basket_valid,"Unsealed write blocks admission but retains verified basket payload");
+   FileDelete(path+".tmp",0);
+   Check(FileDelete(path,0) && !VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         FileIsExist(path+".seal",0),"Missing initialized primary is not a new identity");
+   FileDelete(path+".seal",0); FileDelete(path+".tmp",0); FileDelete(path+".seal.tmp",0);
+  }
+
+void StructuralClosureScenarios()
+  {
+   Check(VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_REQUIRED &&
+         VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_INTENT)==VG_DISARM_REQUIRED,
+         "Only confirmed realized loss with verified structural attribution disarms");
+   Check(VGDisarmDecision(true,true,0.0,VG_STRUCTURAL_SL)==VG_DISARM_SKIP &&
+         VGDisarmDecision(true,true,1.0,VG_STRUCTURAL_INTENT)==VG_DISARM_SKIP &&
+         VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_OTHER)==VG_DISARM_SKIP,
+         "Zero, profit, and known nonstructural loss never disarm");
+   Check(VGDisarmDecision(false,true,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_UNRESOLVED &&
+         VGDisarmDecision(true,false,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_UNRESOLVED &&
+         VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_UNKNOWN)==VG_DISARM_UNRESOLVED,
+         "Partial, unknown ledger and unresolved attribution cannot release admission");
+   VGClosureDeal facts; ZeroMemory(facts); facts.reason=DEAL_REASON_SL; facts.stop=90.0;
+   Check(VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_SL &&
+         VGStopAttribution(facts,90.0,0.1,false)==VG_STRUCTURAL_UNKNOWN,
+         "Verified owned exit deal, not generic SL or unverified ownership, establishes the original hard SL");
+   facts.stop=105.0;
+   Check(VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_OTHER,
+         "A verified different stop does not qualify as hard structural invalidation");
+   facts.stop=0.0;
+   const bool missing=VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN;
+   facts.stop=EMPTY_VALUE;
+   Check(missing && VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN,
+         "Missing SL evidence is not structural attribution");
+   // Synthetic symmetric stop-deal regressions with three-decimal prices and no order metadata.
+   facts.stop=90.747; facts.order=0;
+   Check(VGDisarmDecision(true,true,-4.25,VGStopAttribution(facts,90.747,0.001,true))==VG_DISARM_REQUIRED,
+         "BUY hard SL exit qualifies even without a second historical order record");
+   facts.stop=110.352;
+   Check(VGDisarmDecision(true,true,-4.75,VGStopAttribution(facts,110.352,0.001,true))==VG_DISARM_REQUIRED,
+         "SELL hard SL exit qualifies even without a second historical order record");
+   facts.reason=DEAL_REASON_EXPERT;
+   Check(VGStopAttribution(facts,110.352,0.001,true)==VG_STRUCTURAL_UNKNOWN,
+         "An expert close requires separate linked intent; matching stop alone cannot disarm");
+  }
+
+void AdaptiveAdditionGateScenarios()
+  {
+   VGVWAPSnapshot macro; ZeroMemory(macro); macro.valid=true; macro.value=100.0;
+   Check(VGMacroRelation(VG_BUY,101,102,macro)==VG_MACRO_ALIGNED &&
+         VGMacroRelation(VG_BUY,98,99,macro)==VG_MACRO_OPPOSITE &&
+         VGMacroRelation(VG_SELL,101,102,macro)==VG_MACRO_OPPOSITE &&
+         VGMacroRelation(VG_SELL,98,99,macro)==VG_MACRO_ALIGNED,
+         "Aligned and opposite Macro classified relative to frozen direction");
+   Check(VGAdaptiveAdditionPermission(VG_MACRO_ALIGNED,true) && VGAdaptiveAdditionPermission(VG_MACRO_OPPOSITE,true) &&
+         !VGAdaptiveAdditionPermission(VG_MACRO_ALIGNED,false) && !VGAdaptiveAdditionPermission(VG_MACRO_OPPOSITE,false),
+         "Only known allowed directional regime permits valid aligned or opposite Macro");
+   Check(VGMacroRelation(VG_BUY,99,101,macro)==VG_MACRO_NEUTRAL &&
+         !VGAdaptiveAdditionPermission(VG_MACRO_NEUTRAL,true) && !VGAdaptiveAdditionPermission(VG_MACRO_INVALID,true),
+         "Exact Macro equality and invalid data still pause additions");
+   macro.valid=false;
+   Check(VGMacroRelation(VG_BUY,98,99,macro)==VG_MACRO_INVALID &&
+         VGMacroRelation(VG_SELL,101,100,macro)==VG_MACRO_INVALID,
+         "Missing Macro cannot be treated as opposite alignment");
+   MqlTick tick,fresh; ZeroMemory(tick); tick.bid=98; tick.ask=99; tick.time=120; tick.time_msc=120000;
+   fresh=tick; fresh.time=121; fresh.time_msc=121000;
+   Check(VGAdditionQuoteCurrent(tick,fresh),"Unchanged executable quote within same closed M1 observation remains current");
+   fresh.time=180; fresh.time_msc=180000;
+   Check(!VGAdditionQuoteCurrent(tick,fresh),"New M1 anchor needs a new synchronized addition decision");
+   fresh=tick; fresh.ask=99.1;
+   Check(!VGAdditionQuoteCurrent(tick,fresh),"Changed executable quote cannot replay selected addition at send");
+  }
+
+void ExtendedPlanningScenarios()
+  {
+   double budget;
+   Check(VGAdaptiveBudget(1000.0,1200.0,1.0,0.0,budget) && budget==10.0,
+         "Floating profit cannot increase new basket risk base above balance");
+   Check(VGAdaptiveBudget(1000.0,800.0,1.0,5.0,budget) && budget==5.0,
+         "Equity contraction and absolute cap both constrain budget");
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.adaptive17=true; c.costs_known=true; c.ledger_known=true;
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100.0; c.tick.bid=99.0; c.tick_size=1.0; c.free_margin=1000.0; c.recovery_offset=2;
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=5; ladder.classified=true; ladder.sigma=5.0;
+   for(int i=0;i<5;i++) { ladder.prices[i]=80.0+10.0*i; ladder.buy_zone[i]=VG_DEEP; }
+   VGConfig config; ZeroMemory(config); config.max_grid_entries=8; config.recovery_offset=2; config.invalidation_offset=1;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=2; signal.pivot=100.0;
+   VGPlan plan;
+   Check(VGBuildExtendedPlan(ladder,signal,config,3,plan) && plan.depth==2 && VGInvalidation(plan)==80.0 &&
+         !VGBuildExtendedPlan(ladder,signal,config,5,plan),"Distinct real invalidation cannot be consumed by entry selection");
+   VGPlanResult selected; VGPlanResult frontier[]; VGExtendedSearchReport report;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) &&
+         report.complete && report.expected==4 && report.evaluated==2 && report.pruned==2 && report.unvisited==0 &&
+         selected.plan.selected_mask==3 && selected.expected==2 && MathAbs(selected.loss-30.0)<1e-8,
+         "Exact small opportunity evaluates both feasible masks and both structurally pruned masks");
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,10.0,selected,frontier,report) &&
+         selected.plan.selected_mask==1 && selected.ase==EMPTY_VALUE,
+         "Feasible singleton remains selectable when larger plan breaches budget");
+   c.cost_bootstrap=true; c.base=0.1;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) &&
+         report.complete && report.expected==1 && selected.plan.selected_mask==1 &&
+         MathAbs(selected.next_volume-0.01)<1e-9 && MathAbs(selected.loss-10.0)<1e-8,
+         "Provisional search uses minimum-volume singleton even with larger configured base");
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,9.0,selected,frontier,report),
+         "Bootstrap cannot bypass risk budget even at minimum volume");
+   c.base=0.01;
+   VGBuildExtendedPlan(ladder,signal,config,3,plan);
+   Check(!VGEvaluatePlan(market,c,plan,1,100.0,false,selected),"Provisional pre-send revalidation rejects multis");
+   c.cost_bootstrap=false;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) && selected.plan.selected_mask==3,
+         "Subsequent observed-cost basket returns to full search");
+   c.costs_known=false;
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) && !report.complete,
+         "Unknown planning costs cannot produce an extended winner");
+   VGBasketRecordV7 old; ZeroMemory(old); old.schema=7; old.phase=VG_FLAT;
+   old.exit_policy=STRUCTURAL; old.planning_policy=LEGACY_PLAN; old.requested_policy=LEGACY_PLAN;
+   VGBasketRecord upgraded;
+   Check(VGMigrateBasketV7(old,upgraded) && upgraded.schema==8 && upgraded.profile==-1 && !upgraded.reservation_known,
+         "V7 migration does not invent profile or reservation data");
+  }
+
+void ExtendedExitScenarios()
+  {
+   CVGTestExitProjection p; p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
+   VGPlan plan; ZeroMemory(plan); plan.direction=VG_BUY; plan.start=1; plan.depth=1;
+   plan.ladder.count=4; plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0; plan.invalidation_index=0;
+   VGExitMarket m; m.quote=110.0; m.tick_size=0.25; m.stops=0.25; m.freeze=0.0; m.time_ms=1000;
+   VGExitState prior; ZeroMemory(prior); prior.reached=-1; VGExitDecision d;
+   VGAdaptiveExit17(p,plan,1,VG_COST_KNOWN,50.0,m,prior,d);
+   Check(d.activated && d.next.stop==105.0 && d.target==110.0,"Extended exit activates at nearest positive reference with full monetary floor");
+   VGAdaptiveExit17(p,plan,1,VG_COST_PROVISIONAL,50.0,m,prior,d);
+   Check(d.fallback && !d.activated,"Provisional costs use positive market-close fallback");
+   VGAdaptiveExit17(p,plan,1,VG_COST_UNAVAILABLE,50.0,m,prior,d);
+   Check(!d.fallback && !d.activated,"Unavailable net cannot initiate new protection or profit closure");
+   prior.active=true; prior.stop=102.0; prior.peak=100.0; prior.reached=2; m.stops=6.0;
+   VGAdaptiveExit17(p,plan,1,VG_COST_KNOWN,50.0,m,prior,d);
+   Check(!d.advanced && d.next.stop==102.0,"Extended monetary lock rejects partial improvement below desired floor");
+   m.quote=150.0; m.stops=0.25;
+   VGAdaptiveExit17(p,plan,1,VG_COST_KNOWN,50.0,m,prior,d);
+   Check(d.advanced && d.next.stop==125.0 && d.next.reached==3 && d.structural==110.0,
+         "Real structural trailing stops at last reference while money lock can progress");
+  }
+
+void CostEvidenceScenarios()
+  {
+   VGCostEvidence e;
+   double entry,exit_rate;
+   Check(VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;2.5;3.75;fixture",e) &&
+         VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",100,entry,exit_rate) && entry==2.5 && exit_rate==3.75,
+         "Scoped explicit cost evidence retains independent entry and exit estimates at valid start");
+   Check(!VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",99,entry,exit_rate) &&
+         !VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",300,entry,exit_rate) &&
+         !VGCostEvidenceRates(e,"XAUUSD","OtherServer","USD",200,entry,exit_rate) &&
+         !VGCostEvidenceRates(e,"XAUUSD","TestServer","EUR",200,entry,exit_rate),
+         "Evidence is neither future-dated, expired nor transferable across scopes");
+   Check(!VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;101;0;0;fixture",e) &&
+         !VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;bad;0;fixture",e),
+         "Invalid evidence does not fabricate a zero cost");
+   Check(VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;0;0;explicit-zero-fixture",e) &&
+         VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",200,entry,exit_rate) && entry==0.0 && exit_rate==0.0,
+         "Explicit scoped zero charge differs from missing evidence");
+  }
+
+// Independent arithmetic and decision vectors for the approved cost amendment.
+void AdaptiveCostScenarios()
+  {
+   VGCostObservations obs; ZeroMemory(obs);
+   double entry,exit_rate;
+   VG_COST_QUALITY quality;
+   string source;
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_PROVISIONAL && entry==0.0 && exit_rate==0.0 && source=="NO_OBSERVATIONS",
+         "Successful empty history permits provisional, not observed zero");
+   VGResolveCostModel(false,obs,true,2.0,3.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_UNAVAILABLE,"Unreadable history is not a cold-start zero even with tariff");
+   Check(VGObserveCost(obs,true,0.5,-4.0,0.0),"Paid entry observation is accepted");
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_PROVISIONAL && entry==8.0 && exit_rate==8.0 && source=="ONE_SIDED_HISTORY",
+         "One-sided history estimates missing side conservatively");
+   Check(VGObserveCost(obs,false,0.5,0.0,0.0),"Explicit zero exit is an observation");
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_KNOWN && entry==8.0 && exit_rate==0.0,
+         "Prepaid round-turn cost does not get charged again at exit");
+   VGResolveCostModel(true,obs,true,9.0,2.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_KNOWN && entry==9.0 && exit_rate==2.0,"Optional tariff is a separate per-side floor");
+   Check(VGObserveCost(obs,false,0.25,-1.0,-0.5) && !VGObserveCost(obs,true,0.0,0.0,0.0) &&
+         !VGObserveCost(obs,true,1.0,EMPTY_VALUE,0.0),"Higher exit charges learned; invalid samples rejected");
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(entry==8.0 && exit_rate==6.0 && quality==VG_COST_KNOWN,"Separate changed rates are reflected");
+   ZeroMemory(obs); VGObserveCost(obs,true,1.0,0.0,0.0); VGObserveCost(obs,false,1.0,0.0,0.0);
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_KNOWN && entry==0.0 && exit_rate==0.0,"Two observed zero sides enable normal planning");
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c); c.adaptive17=true; c.ledger_known=true; c.costs_known=true;
+   c.entry_cost=8.0; c.cost=0.0; c.ledger=-8.0; c.live_count=1;
+   c.live[0].volume=1.0; c.live[0].price=100.0;
+   VGScenario scenario; ZeroMemory(scenario); scenario.count=1; scenario.volumes[0]=1.0; scenario.entries[0]=100.0;
+   double net;
+   Check(VGPlanningNet(market,c,VG_BUY,scenario,101.0,net) && MathAbs(net-184.0)<1e-8,
+         "Paid ledger charge counted once; new leg pays entry plus future exit only");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
+   ProfileResolutionScenarios();
+   ExtendedGeometryScenarios();
+   StructuralMemoryScenarios();
+   StructuralStoreScenarios();
+   StructuralClosureScenarios();
+   AdaptiveAdditionGateScenarios();
+   ExtendedPlanningScenarios();
+   ExtendedExitScenarios();
+   CostEvidenceScenarios();
+   AdaptiveCostScenarios();
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();

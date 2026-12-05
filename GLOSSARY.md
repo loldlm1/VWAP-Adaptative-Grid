@@ -100,3 +100,24 @@
 
 - **Deepest planned structural index:** Greatest original adverse ladder index included in the frozen entry geometry, independent of its planned entry count.
 - **Geometry counterfactual:** Alternative selection from the same observed opportunity under another geometry-selection rule or accumulation preference; not a simulated trading outcome.
+
+## v0.5.0 additions (Story #46)
+
+- **ADAPTIVE_17:** the complete deterministic 1–8 entry selection from the frozen extended Camarilla geometry, with no mandatory multi-entry preference.
+- **Depth class / retracement zone:** direction-independent distance rank versus direction-specific shallow, moderate and deep eligibility; never a quota.
+- **Strategy reservation:** full modeled frozen-plan loss reserved before sending, reconciled once against owned exposure and unresolved requests.
+- **PAUSE_ADDS / RECOVERY_ONLY:** temporary fresh-crossing gate versus sticky no-more-additions; distinct from operational RECOVERY REQUIRED.
+- **Cost quality:** KNOWN means observed entry and exit charge samples (including zero); PROVISIONAL means successful empty/one-sided history or supplemental scoped tariff, not verified zero; UNAVAILABLE means invalid/unreadable financial input. None guarantees actual net.
+- **Cost bootstrap:** ADAPTIVE_17 provisional real-signal singleton at feasible broker minimum volume, frozen for its lifetime; subsequent observed-cost baskets can use full search.
+
+- **Public timeframe profile (#58):** INTRADAY D1/H4/M15 or SCALPER H8/H1/M3. Custom overrides are no longer public; stored historical triplets remain part of durable basket compatibility.
+- **Preset normalization:** explicit conversion of a known preset into the supported public configuration, reporting retired fields and requiring confirmation for behavior-changing defaults or unsupported custom triplets. Not an assurance of strategy equivalence.
+
+- **Selected fill ratio**: distinct confirmed filled levels divided by selected mask cardinality (`planned_entries`), not structural depth (`planned_depth`). Historical close `planned` / `fill_ratio` retain depth semantics. Unknown historical cardinality is not assumed to be depth.
+
+## A03 structural memory
+
+- **Disarmed Structural Corridor**: directional interval from original frozen hard invalidation (included) to the next distinct favorable real reference (excluded), created only for an attributed reconciled structural loss.
+- **Rearm reference (R)**: first favorable real price from the full frozen ladder relative to original initial reference E. Rearm requires a valid later executable exit-side observation and durable release, not a timer or new ladder.
+- **Closure handoff**: durable transition from fully reconciled frozen basket to flat state and committed origin memory, before admission or reservation release.
+- **Macro relation**: aligned, opposite, neutral or invalid relative to a frozen basket. For ADAPTIVE_17 additions, valid opposite and aligned are eligible only under NORMAL directional Micro and the remaining frozen-plan gates.

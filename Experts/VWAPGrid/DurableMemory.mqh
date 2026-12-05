@@ -1,0 +1,207 @@
+#ifndef VWAP_GRID_DURABLE_MEMORY_MQH
+#define VWAP_GRID_DURABLE_MEMORY_MQH
+#include "BasketState.mqh"
+
+// Schema 9 is an envelope, NOT a change to the historical schema-8 basket layout.
+// A separate checked seal distinguishes initialized ownership from first use.
+struct VGCloseEvidence
+  {
+   long origin,trigger_ms,other_ms,pending_tag,linked_tag,uncertain_tag;
+   double trigger_quote;
+   ulong pending_member,linked_member,linked_order,linked_deal,uncertain_member,uncertain_order;
+   VG_STRUCTURAL_CAUSE pending_cause;
+  };
+struct VGMemoryHeader
+  {
+   int schema,count;
+   ulong scope;
+   long generation,last_identity,last_handoff;
+  };
+struct VGMemorySeal
+  {
+   int schema;
+   ulong scope,length,digest,basket_digest;
+   long generation;
+  };
+
+void VGInitFlatRecord(VGBasketRecord &record)
+  {
+   ZeroMemory(record);
+   record.schema=8; record.profile=-1; record.exit_policy=STRUCTURAL;
+   record.profit_lock_percent=50.0; record.trail_reached=-1; record.phase=VG_FLAT;
+  }
+
+bool VGValidateCloseEvidence(const VGBasketRecord &record,const VGCloseEvidence &proof)
+  {
+   if(proof.origin==0)
+     return proof.trigger_ms==0 && proof.other_ms==0 && proof.pending_tag==0 && proof.pending_member==0 &&
+            proof.pending_cause==VG_STRUCTURAL_UNKNOWN && proof.linked_deal==0 && proof.linked_order==0 &&
+            proof.linked_member==0 && proof.linked_tag==0 && proof.trigger_quote==0.0 &&
+            proof.uncertain_tag==0 && proof.uncertain_member==0 && proof.uncertain_order==0;
+   if(record.phase==VG_FLAT || record.planning_policy!=ADAPTIVE_17 || proof.origin!=record.identity ||
+      proof.trigger_ms<0 || proof.other_ms<0 || (proof.trigger_ms==0 && proof.other_ms==0)) return false;
+   if(proof.trigger_ms>0 && (!VGValidNumber(proof.trigger_quote) || proof.trigger_quote<=0.0 ||
+      !VGBoundaryReached(record.plan,proof.trigger_quote))) return false;
+   if(proof.pending_tag==0)
+     { if(proof.pending_member!=0 || proof.pending_cause!=VG_STRUCTURAL_UNKNOWN) return false; }
+   else if(proof.pending_tag!=record.close_tag || proof.pending_member!=record.close_identifier ||
+           proof.pending_member==0 ||
+           (proof.pending_cause!=VG_STRUCTURAL_INTENT && proof.pending_cause!=VG_STRUCTURAL_OTHER) ||
+           (proof.pending_cause==VG_STRUCTURAL_INTENT && (proof.trigger_ms==0 || proof.pending_tag<proof.trigger_ms)) ||
+           (proof.pending_cause==VG_STRUCTURAL_OTHER && (proof.other_ms==0 || proof.pending_tag<proof.other_ms))) return false;
+   if(proof.uncertain_tag==0)
+     { if(proof.uncertain_member!=0 || proof.uncertain_order!=0) return false; }
+   else
+     {
+      if(proof.trigger_ms<=0 || proof.uncertain_tag<proof.trigger_ms || proof.uncertain_member==0) return false;
+      bool known=false;
+      for(int i=0;i<record.member_count;i++) if(record.ids[i]==proof.uncertain_member) known=true;
+      if(!known) return false;
+     }
+   if(proof.linked_deal==0) return proof.linked_order==0 && proof.linked_member==0 && proof.linked_tag==0;
+   if(proof.linked_order==0 || proof.linked_member==0 || proof.trigger_ms==0 || proof.linked_tag<proof.trigger_ms) return false;
+   for(int i=0;i<record.member_count;i++) if(record.ids[i]==proof.linked_member) return true;
+   return false;
+  }
+
+bool VGValidateMemoryPayload(const VGBasketRecord &record,const VGStructuralMemory &memory,const VGCloseEvidence &proof)
+  {
+   if(!VGValidateBasketRecord(record) || !VGValidateMemory(memory) || !VGValidateCloseEvidence(record,proof)) return false;
+   if(record.phase!=VG_FLAT && (record.identity<=memory.last_handoff || record.identity>memory.last_identity)) return false;
+   for(int i=0;i<memory.count;i++) if(memory.records[i].origin>memory.last_handoff) return false;
+   return true;
+  }
+
+// FNV-1a is a bounded accidental-corruption check, not an authentication scheme.
+// Hash actual persisted bytes, including the unchanged historical payload.
+bool VGMemoryDigest(const string path,const int flags,const ulong offset,const ulong length,ulong &hash)
+  {
+   hash=0;
+   const int handle=FileOpen(path,FILE_BIN|FILE_READ|flags);
+   if(handle==INVALID_HANDLE) return false;
+   uchar bytes[];
+   bool ok=length>0 && length<=1048576 && offset<=FileSize(handle) &&
+           length<=FileSize(handle)-offset && FileSeek(handle,(long)offset,SEEK_SET) &&
+           ArrayResize(bytes,(int)length)==(int)length && FileReadArray(handle,bytes,0,(int)length)==length;
+   FileClose(handle);
+   if(!ok) return false;
+   hash=1469598103934665603;
+   for(int i=0;i<(int)length;i++) { hash^=(ulong)bytes[i]; hash*=1099511628211; }
+   return true;
+  }
+
+bool VGReadMemorySeal(const string path,const int flags,const ulong scope,VGMemorySeal &seal)
+  {
+   ZeroMemory(seal);
+   const int h=FileOpen(path,FILE_BIN|FILE_READ|flags);
+   if(h==INVALID_HANDLE) return false;
+   const bool ok=FileSize(h)==sizeof(seal) && FileReadStruct(h,seal)==sizeof(seal);
+   FileClose(h);
+   return ok && seal.schema==9 && seal.scope==scope && seal.generation>0 && seal.length>0 && seal.length<=1048576;
+  }
+
+bool VGReadMemoryEnvelope(const string path,const int flags,const VGMemorySeal &seal,
+                          VGBasketRecord &record,VGStructuralMemory &memory,VGCloseEvidence &proof,bool &basket_valid)
+  {
+   basket_valid=false;
+   const int h=FileOpen(path,FILE_BIN|FILE_READ|flags);
+   if(h==INVALID_HANDLE) return false;
+   VGMemoryHeader header; ZeroMemory(header);
+   VGBasketRecord stored; ZeroMemory(stored);
+   const ulong size=FileSize(h);
+   bool ok=FileReadStruct(h,header)==sizeof(header) && header.schema==9 && header.scope==seal.scope &&
+           header.generation==seal.generation && FileReadStruct(h,stored)==sizeof(stored);
+   FileClose(h);
+   ulong digest=0;
+   if(!ok || !VGMemoryDigest(path,flags,sizeof(header),sizeof(stored),digest) ||
+      digest!=seal.basket_digest || !VGValidateBasketRecord(stored)) return false;
+   // A damaged memory section must not erase separately verified basket protection.
+   basket_valid=true; record=stored;
+   if(header.count<0 || header.count>VG_MEMORY_CAPACITY || size!=seal.length ||
+      size!=sizeof(header)+sizeof(stored)+sizeof(proof)+(ulong)header.count*sizeof(VGStructuralCorridor) ||
+      !VGMemoryDigest(path,flags,0,size,digest) || digest!=seal.digest) return false;
+   const int read_handle=FileOpen(path,FILE_BIN|FILE_READ|flags);
+   if(read_handle==INVALID_HANDLE) return false;
+   ZeroMemory(memory); ZeroMemory(proof);
+   memory.count=header.count; memory.last_identity=header.last_identity; memory.last_handoff=header.last_handoff;
+   ok=FileSeek(read_handle,sizeof(header)+sizeof(stored),SEEK_SET) && FileReadStruct(read_handle,proof)==sizeof(proof);
+   for(int i=0;ok && i<memory.count;i++) ok=FileReadStruct(read_handle,memory.records[i])==sizeof(VGStructuralCorridor);
+   FileClose(read_handle);
+   return ok && VGValidateMemoryPayload(record,memory,proof);
+  }
+
+bool VGLoadMemoryState(const string path,const int flags,const ulong scope,long &generation,
+                       VGBasketRecord &record,VGStructuralMemory &memory,VGCloseEvidence &proof,bool &basket_valid)
+  {
+   basket_valid=false;
+   const string tmp=path+".tmp",seal_path=path+".seal",prepared=seal_path+".tmp";
+   // A prepared seal is a commit intent. Finish only a fully verified generation;
+   // never discard an unsealed write or guess from a mismatched primary.
+   if(FileIsExist(prepared,flags))
+     {
+      VGMemorySeal next,old;
+      if(!VGReadMemorySeal(prepared,flags,scope,next)) return false;
+      if(FileIsExist(seal_path,flags) && (!VGReadMemorySeal(seal_path,flags,scope,old) || next.generation!=old.generation+1)) return false;
+      if(!FileIsExist(seal_path,flags) && next.generation!=1) return false;
+      const bool pending_file=FileIsExist(tmp,flags);
+      if(!VGReadMemoryEnvelope(pending_file ? tmp : path,flags,next,record,memory,proof,basket_valid)) return false;
+      if(pending_file && !FileMove(tmp,flags,path,flags|FILE_REWRITE)) return false;
+      if(!FileMove(prepared,flags,seal_path,flags|FILE_REWRITE)) return false;
+     }
+   VGMemorySeal seal;
+   if(!VGReadMemorySeal(seal_path,flags,scope,seal)) return false;
+   const bool valid=VGReadMemoryEnvelope(path,flags,seal,record,memory,proof,basket_valid);
+   if(!valid || FileIsExist(tmp,flags)) return false;
+   generation=seal.generation;
+   return true;
+  }
+
+bool VGPrepareMemoryState(const string path,const int flags,const ulong scope,const long generation,
+                          const VGBasketRecord &record,const VGStructuralMemory &memory,const VGCloseEvidence &proof)
+  {
+   const string tmp=path+".tmp",seal_path=path+".seal",prepared=seal_path+".tmp";
+   if(!VGValidateMemoryPayload(record,memory,proof) || generation<0 || generation>=9223372036854775806 ||
+      FileIsExist(tmp,flags) || FileIsExist(prepared,flags)) return false;
+   VGMemorySeal old;
+   if(generation>0)
+     {
+      VGBasketRecord prior; VGStructuralMemory prior_memory; VGCloseEvidence prior_proof; bool known=false;
+      if(!VGReadMemorySeal(seal_path,flags,scope,old) || old.generation!=generation ||
+         !VGReadMemoryEnvelope(path,flags,old,prior,prior_memory,prior_proof,known)) return false;
+     }
+   if(generation==0 && FileIsExist(seal_path,flags)) return false;
+   VGMemoryHeader header; ZeroMemory(header);
+   header.schema=9; header.scope=scope; header.generation=generation+1; header.count=memory.count;
+   header.last_identity=memory.last_identity; header.last_handoff=memory.last_handoff;
+   const int h=FileOpen(tmp,FILE_BIN|FILE_WRITE|flags);
+   if(h==INVALID_HANDLE) return false;
+   bool ok=FileWriteStruct(h,header)==sizeof(header) && FileWriteStruct(h,record)==sizeof(record) &&
+           FileWriteStruct(h,proof)==sizeof(proof);
+   for(int i=0;ok && i<memory.count;i++) ok=FileWriteStruct(h,memory.records[i])==sizeof(VGStructuralCorridor);
+   FileFlush(h); FileClose(h);
+   VGMemorySeal seal; ZeroMemory(seal); seal.schema=9; seal.scope=scope; seal.generation=header.generation;
+   seal.length=sizeof(header)+sizeof(record)+sizeof(proof)+(ulong)memory.count*sizeof(VGStructuralCorridor);
+   if(!ok || !VGMemoryDigest(tmp,flags,0,seal.length,seal.digest) ||
+      !VGMemoryDigest(tmp,flags,sizeof(header),sizeof(record),seal.basket_digest)) return false;
+   VGBasketRecord read_record; VGStructuralMemory read_memory; VGCloseEvidence read_proof; bool known=false;
+   if(!VGReadMemoryEnvelope(tmp,flags,seal,read_record,read_memory,read_proof,known)) return false;
+   const int marker=FileOpen(prepared,FILE_BIN|FILE_WRITE|flags);
+   if(marker==INVALID_HANDLE) return false;
+   ok=FileWriteStruct(marker,seal)==sizeof(seal); FileFlush(marker); FileClose(marker);
+   VGMemorySeal checked;
+   if(!ok || !VGReadMemorySeal(prepared,flags,scope,checked) || checked.generation!=seal.generation ||
+      checked.digest!=seal.digest || checked.basket_digest!=seal.basket_digest || checked.length!=seal.length) return false;
+   return true;
+  }
+
+bool VGSaveMemoryState(const string path,const int flags,const ulong scope,long &generation,
+                       const VGBasketRecord &record,const VGStructuralMemory &memory,const VGCloseEvidence &proof)
+  {
+   if(!VGPrepareMemoryState(path,flags,scope,generation,record,memory,proof)) return false;
+   VGBasketRecord loaded; VGStructuralMemory restored; VGCloseEvidence restored_proof; bool known=false;
+   long next=generation;
+   if(!VGLoadMemoryState(path,flags,scope,next,loaded,restored,restored_proof,known) || next!=generation+1) return false;
+   generation=next;
+   return true;
+  }
+#endif

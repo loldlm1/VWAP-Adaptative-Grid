@@ -5,6 +5,26 @@
 string VGRNum(const double value)
   { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
 
+// Keep historical depth-based fields intact and append an unambiguous
+// selected-entry denominator. This is observational, never a trading input.
+string VGRClosedPlanFields(const VGPlan &plan,const int reached,const int filled)
+  {
+   const int depth=plan.depth;
+   const int entries=VGPlannedCount(plan);
+   return StringFormat("planned=%d;reached=%d;filled=%d;fill_ratio=%s;planned_depth=%d;planned_entries=%d;selected_fill_ratio=%s",
+                       depth,reached,filled,VGRNum(depth>0 ? (double)filled/depth : EMPTY_VALUE),
+                       depth,entries,VGRNum(entries>0 && filled>=0 && filled<=entries ? (double)filled/entries : EMPTY_VALUE));
+  }
+
+// Encode separators in externally supplied detail values; CSV quoting is separate.
+string VGRKV(const string value)
+  {
+   string escaped=value;
+   StringReplace(escaped,"%","%25"); StringReplace(escaped,";","%3B");
+   StringReplace(escaped,"=","%3D"); StringReplace(escaped,"\r","%0D"); StringReplace(escaped,"\n","%0A");
+   return escaped;
+  }
+
 string VGRField(const string value)
   {
    string escaped=value;
@@ -161,7 +181,8 @@ public:
 
    void Init(const bool enabled,const string symbol,const VGConfig &c)
      {
-      if(!enabled || MQLInfoInteger(MQL_OPTIMIZATION)) return;
+      if(!enabled) return;
+      if(MQLInfoInteger(MQL_OPTIMIZATION)) { Print("VG RESEARCH: detailed CSV suppressed in optimization"); return; }
       m_symbol=symbol;
       string safe=symbol;
       StringReplace(safe,"/","_"); StringReplace(safe,"\\","_");
@@ -180,8 +201,8 @@ public:
       ArrayResize(m_post,0);
       ArrayResize(m_shadows,0); m_shadow_attempt=0;
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
-      Event("RUN",0,0,StringFormat("schema=4;version=0.4.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
-                  symbol,AccountInfoString(ACCOUNT_CURRENCY),(int)MQLInfoInteger(MQL_TESTER),
+      Event("RUN",0,0,StringFormat("schema=5;version=0.5.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
+                  VGRKV(symbol),VGRKV(AccountInfoString(ACCOUNT_CURRENCY)),(int)MQLInfoInteger(MQL_TESTER),
                   EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
                   EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
                   VGRNum(c.initial_lot),c.max_levels,c.fixed_tp_max,c.recovery_offset,c.trailing_offset,
@@ -198,6 +219,10 @@ public:
                   (int)VGNormalizedPolicy(c.planning_policy),
                   (c.planning_policy==RECOVERY_EFFICIENT ? EnumToString(c.geometry_rule) : "NA"),
                   (c.planning_policy==RECOVERY_EFFICIENT ? IntegerToString((int)c.prefer_multi_entry) : "NA")));
+      Event("RUN_CONFIG",0,0,"run_id="+stamp+";source_sha=NA;terminal_build="+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD))+
+            ";profile="+EnumToString(c.profile)+";custom="+IntegerToString((int)c.custom_profile)+
+            ";entry_cap="+IntegerToString(c.max_grid_entries)+";strategy_risk_percent="+VGRNum(c.account_risk_percent)+
+            ";tester_model=NA;tester_dates=NA;tick_history_id=NA;broker_cost_provenance=see_COST_MODEL_and_native_report");
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 
@@ -351,15 +376,15 @@ public:
      }
 
    void Closed(const long id,const VG_DIRECTION direction,const double boundary,const double net,
-               const int planned,const int reached,const int filled,const string reason)
+               const VGPlan &plan,const int reached,const int filled,const string reason)
      {
       if(!Enabled()) return;
       const bool observed=m_started && m_active==id && m_exc.valid;
       if(observed) VGRObserveNet(m_exc,m_time,true,net);
       const double mfe=(observed ? MathMax(0.0,m_exc.maximum) : EMPTY_VALUE);
       const double mae=(observed ? MathMax(0.0,-m_exc.minimum) : EMPTY_VALUE);
-      Event("BASKET_CLOSED",id,0,StringFormat("reason=%s;net=%s;planned=%d;reached=%d;filled=%d;fill_ratio=%s;mfe=%s;mae=%s;capture=%s;first_sample_ms=%I64d;first_be_ms=%I64d;time_to_be_ms=%I64d;underwater_ms=%I64d;unknown_ms=%I64d",
-            reason,VGRNum(net),planned,reached,filled,VGRNum(planned>0 ? (double)filled/planned : EMPTY_VALUE),
+      Event("BASKET_CLOSED",id,0,StringFormat("reason=%s;net=%s;%s;mfe=%s;mae=%s;capture=%s;first_sample_ms=%I64d;first_be_ms=%I64d;time_to_be_ms=%I64d;underwater_ms=%I64d;unknown_ms=%I64d",
+            reason,VGRNum(net),VGRClosedPlanFields(plan,reached,filled),
             VGRNum(mfe),VGRNum(mae),VGRNum(observed && mfe>0.0 && net>0.0 ? net/mfe : EMPTY_VALUE),
             observed ? m_exc.first : 0,observed ? m_exc.first_be : 0,
             observed && m_exc.first_be>0 ? m_exc.first_be-m_exc.first : -1,
@@ -395,7 +420,7 @@ public:
               }
       ArrayResize(m_shadows,0);
       for(int i=0;i<ArraySize(m_post);i++) PostResult(m_post[i],false);
-      Event("RUN_END",0,0,"complete=1");
+      Event("RUN_END",0,0,"complete=1;rows="+IntegerToString(m_seq+1));
       Flush();
       if(Enabled()) { FileFlush(m_file); FileClose(m_file); m_file=INVALID_HANDLE; }
       Print("VG RESEARCH: export finished ",m_name);

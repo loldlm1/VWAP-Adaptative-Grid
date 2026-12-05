@@ -65,13 +65,14 @@ bool VGAligned(const ENUM_TIMEFRAMES inner,const ENUM_TIMEFRAMES outer)
    return b%a==0 && 86400%b==0;
   }
 
-enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1, RECOVERY_EFFICIENT=2 };
+enum VG_PLANNING_POLICY { LEGACY_PLAN=0, RISK_NORMALIZED=1, RECOVERY_EFFICIENT=2, ADAPTIVE_17=3 };
+enum VG_TIMEFRAME_PROFILE { INTRADAY=0, SCALPER=1 };
 enum VG_GEOMETRY_RULE { RECOVERY_FIRST=0, SPACING_FIRST=1, COVERAGE_FIRST=2 };
 enum VG_GEOMETRY_FALLBACK { VG_GEOMETRY_NONE=0, VG_GEOMETRY_VOLATILITY=1, VG_GEOMETRY_METRICS=2 };
 
 bool VGNormalizedPolicy(const VG_PLANNING_POLICY policy)
   {
-   return policy==RISK_NORMALIZED || policy==RECOVERY_EFFICIENT;
+   return policy==RISK_NORMALIZED || policy==RECOVERY_EFFICIENT || policy==ADAPTIVE_17;
   }
 
 bool VGRiskBudget(const double equity,const double percent,const double absolute_cap,double &budget)
@@ -112,6 +113,10 @@ struct VGConfig
    double          grid_risk_percent;
    VG_GEOMETRY_RULE geometry_rule;
    bool            prefer_multi_entry;
+   VG_TIMEFRAME_PROFILE profile;
+   bool            custom_profile;
+   int             max_grid_entries;
+   double          account_risk_percent;
   };
 
 bool VGValidateConfig(const VGConfig &c,string &reason)
@@ -127,8 +132,8 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
       reason="Standard_Deviation must be positive";
    else if(!VGValidNumber(c.initial_lot) || c.initial_lot<0.0)
       reason="Initial_Lot must be nonnegative";
-   else if(c.max_levels<1 || c.fixed_tp_max<0 || c.recovery_offset<1 ||
-           c.trailing_offset<1 || c.invalidation_offset<1)
+   else if(c.recovery_offset<1 || c.invalidation_offset<1 ||
+           (c.planning_policy!=ADAPTIVE_17 && (c.max_levels<1 || c.fixed_tp_max<0 || c.trailing_offset<1)))
       reason="Invalid depth or offsets";
    else if(!VGValidNumber(c.loss_cap) || c.loss_cap<0.0 || c.magic==0)
       reason="Invalid loss cap or Magic_Number";
@@ -137,7 +142,14 @@ bool VGValidateConfig(const VGConfig &c,string &reason)
    else if(c.exit_policy==ADAPTIVE && (!VGValidNumber(c.profit_lock_percent) ||
            c.profit_lock_percent<=0.0 || c.profit_lock_percent>=100.0))
       reason="Profit_Lock_Percent must be strictly between 0 and 100";
-   else if(c.planning_policy!=LEGACY_PLAN && !VGNormalizedPolicy(c.planning_policy))
+   else if(!VGValidNumber(c.account_risk_percent) || c.account_risk_percent<=0.0 || c.account_risk_percent>=100.0)
+      reason="Account_Risk_Percent must be strictly between 0 and 100";
+   else if(c.planning_policy==ADAPTIVE_17 &&
+           (c.pivot_type!=Camarilla || c.exit_policy!=ADAPTIVE ||
+            c.max_grid_entries<1 || c.max_grid_entries>8 || c.recovery_offset>16 || c.invalidation_offset>16 ||
+            !VGValidNumber(c.grid_risk_percent) || c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))
+      reason="Invalid ADAPTIVE_17 configuration";
+   else if(c.planning_policy!=LEGACY_PLAN && c.planning_policy!=ADAPTIVE_17 && !VGNormalizedPolicy(c.planning_policy))
       reason="Invalid Planning_Policy";
    else if(VGNormalizedPolicy(c.planning_policy) && (!VGValidNumber(c.grid_risk_percent) ||
            c.grid_risk_percent<=0.0 || c.grid_risk_percent>=100.0))

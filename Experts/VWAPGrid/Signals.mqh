@@ -44,7 +44,7 @@ public:
       out.quote=EMPTY_VALUE;
       out.reason="MARKET DATA UNAVAILABLE";
       if(!allowed || !macro.valid || !micro.valid || ladder.count<2 ||
-         ladder.count>VG_MAX_PIVOTS || !VGValidQuote(bid,ask) ||
+         ladder.count>VG_LEGACY_MAX_PIVOTS || !VGValidQuote(bid,ask) ||
          !VGValidNumber(macro.value) || !VGValidNumber(micro.value) ||
          !VGValidNumber(micro.sigma) || micro.sigma<0.0 ||
          !VGValidNumber(deviation) || deviation<=0.0 ||

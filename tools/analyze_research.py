@@ -1,0 +1,325 @@
+"""Stream a private schema-4/5 research CSV; report integrity, not an economic gate."""
+import argparse
+import csv
+import json
+from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
+from urllib.parse import unquote
+
+FIELDS = ['seq','time_msc','basket','event','level','bid','ask','detail']
+
+
+def number(value):
+    n = Decimal(value)
+    if not n.is_finite():
+        raise ValueError('unknown numeric value')
+    return n
+
+
+def validate_cost_model(fields):
+    # Old schema-5 records did not have independent rates or sample counts.
+    if not any(k in fields for k in ('entry_per_lot', 'exit_per_lot', 'entry_samples', 'exit_samples')):
+        return
+    quality, source = fields['quality'], fields['source']
+    entry, exit_rate = fields['entry_per_lot'], fields['exit_per_lot']
+    entries, exits = fields['entry_samples'], fields['exit_samples']
+    if quality == 'VG_COST_UNAVAILABLE':
+        if entry != 'NA' or exit_rate != 'NA' or fields['per_side_lot'] != 'NA':
+            raise ValueError('Unavailable cost cannot report modeled rates')
+        return
+    if quality not in ('VG_COST_PROVISIONAL', 'VG_COST_KNOWN'):
+        raise ValueError('Invalid cost quality')
+    a, b = number(entry), number(exit_rate)
+    n, m = int(entries), int(exits)
+    if min(a, b) < 0 or not (0 <= n <= 100 and 0 <= m <= 100):
+        raise ValueError('Invalid cost rates or sample counts')
+    if (quality == 'VG_COST_KNOWN') != (n > 0 and m > 0):
+        raise ValueError('Observed quality requires both sides')
+    expected_source = 'TWO_SIDED_HISTORY' if n and m else 'ONE_SIDED_HISTORY' if n or m else 'NO_OBSERVATIONS'
+    if source == expected_source + '_AND_TESTER_EVIDENCE':
+        if int(fields['as_of']) <= 0:
+            raise ValueError('Invalid tariff as-of')
+    elif source != expected_source or fields['as_of'] != 'NA' or (not n and not m and (a or b)):
+        raise ValueError('Cost source contradicts observations')
+    if fields['per_side_lot'] != 'NA' and not a == b == number(fields['per_side_lot']):
+        raise ValueError('Symmetric cost field contradicts independent rates')
+
+
+def selected_geometry(fields):
+    """Return verified cardinality/depth from the recorded mask, not pressure."""
+    try:
+        mask, entries, depth = (int(fields[k]) for k in ('mask','entries','depth'))
+    except (KeyError, ValueError, TypeError):
+        return None
+    if not (1 <= entries <= depth <= 17 and mask > 0 and mask & 1 and
+            mask.bit_length() == depth and mask.bit_count() == entries):
+        return None
+    return entries, depth
+
+
+def close_plan_metrics(fields, selection):
+    """New records are explicit; historical ones need a verified selection."""
+    geometry = selected_geometry(selection or {})
+    additive = ('planned_entries','planned_depth','selected_fill_ratio')
+    if any(k in fields for k in additive):
+        entries, depth, filled = (int(fields[k]) for k in ('planned_entries','planned_depth','filled'))
+        if (selection is not None and all(k in selection for k in ('mask','entries','depth')) and geometry is None):
+            raise ValueError('Invalid recorded selection geometry')
+        if (not 0 <= filled <= entries <= depth <= 17 or entries == 0 or
+            int(fields['planned']) != depth or (geometry is not None and geometry != (entries, depth))):
+            raise ValueError('Close selected count/depth contradicts frozen geometry')
+        if (abs(number(fields['selected_fill_ratio']) - Decimal(filled)/entries) > Decimal('0.0000000001') or
+            abs(number(fields['fill_ratio']) - Decimal(filled)/depth) > Decimal('0.0000000001')):
+            raise ValueError('Invalid selected or historical fill ratio')
+        return 'explicit', entries, filled
+    if geometry is not None:
+        entries, depth = geometry
+        try:
+            filled = int(fields['filled'])
+            if int(fields['planned']) == depth and 0 <= filled <= entries:
+                return 'derived', entries, filled
+        except (KeyError, ValueError, TypeError):
+            pass
+    return 'unknown', 0, 0
+
+
+def corridor(fields):
+    origin, direction, closed_ms = (int(fields[k]) for k in ('origin','direction','closed_ms'))
+    entry, invalidation, rearm = (number(fields[k]) for k in ('entry','invalidation','rearm'))
+    cause = fields['cause']
+    if (origin <= 0 or closed_ms <= 0 or min(entry, invalidation, rearm) <= 0 or
+        cause not in ('VG_STRUCTURAL_SL','VG_STRUCTURAL_INTENT') or
+        not ((direction == 1 and invalidation < entry < rearm) or
+             (direction == -1 and rearm < entry < invalidation))):
+        raise ValueError('Invalid structural corridor')
+    return origin, direction, entry, invalidation, rearm, closed_ms, cause
+
+
+
+def analyze(stream):
+    reader = csv.DictReader(stream, strict=True)
+    counts = Counter()
+    deals = defaultdict(Decimal)
+    deal_counts = Counter()
+    unknown = set()
+    closed = {}
+    selected = {}
+    plan_metrics = dict(explicit=0, derived=0, unknown=0, selected_entries=0, filled_entries=0)
+    active_corridors = {}
+    seen_origins = set()
+    restore_count = None
+    memory = dict(created=0, restored=0, rearmed=0, blocked_raw_crosses=0, active=0)
+    censored = set()
+    errors = []
+    schema, end, rows = None, False, 0
+    search, snapshot = None, None
+    incomplete_searches = 0
+    def issue(message):
+        if len(errors) < 100:
+            errors.append(message)
+    def finish_search():
+        if search and len(search['masks']) != search['frontier']:
+            issue('Incomplete search frontier: ' + search['opportunity'])
+    def finish_snapshot():
+        if snapshot:
+            if snapshot['slots'] != set(range(17)) or set(snapshot['prices']) != set(range(snapshot['unique'])):
+                issue('Incomplete ladder snapshot: ' + snapshot['id'])
+            for i, mask in snapshot['aliases'].items():
+                if mask != snapshot['observed'][i]:
+                    issue('Ladder alias mismatch: ' + snapshot['id'])
+    if reader.fieldnames != FIELDS:
+        issue('Invalid CSV header')
+    try:
+        for row in reader:
+            rows += 1
+            try:
+                if None in row or any(v is None for v in row.values()):
+                    raise ValueError('Malformed row')
+                if int(row['seq']) != rows:
+                    issue(f'Noncontiguous sequence at row {rows}')
+                if end:
+                    issue('Rows after RUN_END')
+                event, basket = row['event'], int(row['basket'])
+                fields = {}
+                for part in row['detail'].split(';'):
+                    if '=' not in part:
+                        continue
+                    key, value = part.split('=', 1)
+                    if key in fields and schema == '5':
+                        raise ValueError('Duplicate detail key: ' + key)
+                    fields[key] = unquote(value) if schema == '5' or (event == 'RUN' and row['detail'].startswith('schema=5;')) else value
+                if snapshot and event != 'LADDER_LEVEL':
+                    finish_snapshot()
+                    snapshot = None
+                if restore_count is not None and event != 'CORRIDOR_RESTORED':
+                    if len(active_corridors) != restore_count:
+                        issue('Incomplete structural memory restore')
+                    restore_count = None
+                counts[event] += 1
+                if event == 'RUN':
+                    schema = fields.get('schema')
+                    if rows != 1 or schema not in ('4', '5'):
+                        issue('Invalid RUN provenance')
+                elif event == 'RUN_END':
+                    end = True
+                    if fields.get('complete') != '1' or (schema == '5' and int(fields.get('rows', '-1')) != rows):
+                        issue('Invalid RUN_END')
+                elif event == 'COST_MODEL' and schema == '5':
+                    validate_cost_model(fields)
+                elif event in ('CORRIDOR_CREATED','CORRIDOR_RESTORED','CORRIDOR_REARMED'):
+                    record = corridor(fields)
+                    origin, direction, entry, invalidation, rearm, closed_ms, cause = record
+                    count = int(fields['count'])
+                    if origin != basket or not 0 <= count <= 1024:
+                        raise ValueError('Invalid structural memory identity/count')
+                    if event == 'CORRIDOR_REARMED':
+                        bid, ask = number(fields['bid']), number(fields['ask'])
+                        if (active_corridors.get(origin) != record or fields['source'] != 'EXECUTABLE_TICK' or
+                            not 0 < bid <= ask or int(fields['observed_ms']) <= closed_ms or
+                            not (bid >= rearm if direction == 1 else ask <= rearm) or
+                            count != len(active_corridors)-1):
+                            raise ValueError('Invalid structural rearm')
+                        del active_corridors[origin]
+                        memory['rearmed'] += 1
+                    else:
+                        restored = event == 'CORRIDOR_RESTORED'
+                        if (origin in seen_origins or len(active_corridors) >= 1024 or
+                            fields['source'] != ('STATE_RESTORE' if restored else 'RECONCILED_CLOSE') or
+                            int(fields['observed_ms']) != 0 or fields['bid'] != 'NA' or fields['ask'] != 'NA'):
+                            raise ValueError('Invalid or repeated structural origin')
+                        if restored:
+                            if restore_count is None:
+                                restore_count = count
+                            if count != restore_count or count <= len(active_corridors):
+                                raise ValueError('Invalid restore count')
+                        elif count != len(active_corridors)+1:
+                            raise ValueError('Invalid creation count')
+                        active_corridors[origin] = record
+                        seen_origins.add(origin)
+                        memory['restored' if restored else 'created'] += 1
+                elif event == 'CORRIDOR_BLOCKED':
+                    origin, direction, index, mask, count = (int(fields[k]) for k in ('origin','direction','index','mask','count'))
+                    record = active_corridors.get(origin)
+                    price = number(fields['pivot'])
+                    if (not record or record[1] != direction or not 0 <= index < 17 or
+                        not 0 < mask < 1<<17 or not mask & (1<<index) or count != len(active_corridors) or
+                        fields['source'] != 'RAW_CROSS' or
+                        not (record[3] <= price < record[4] if direction == 1 else record[4] < price <= record[3])):
+                        raise ValueError('Invalid blocked structural crossing')
+                    memory['blocked_raw_crosses'] += 1
+                elif event == 'ADDITION_SIGNAL' and fields.get('policy') == 'ADAPTIVE_17':
+                    if (fields['macro_relation'] not in ('VG_MACRO_ALIGNED','VG_MACRO_OPPOSITE') or
+                        fields['regime'] != 'NORMAL' or fields['regime_allowed'] != '1' or fields['market_ready'] != '1'):
+                        raise ValueError('Invalid adaptive addition signal')
+                elif event == 'ADAPTIVE17_SEARCH':
+                    finish_search()
+                    expected, evaluated, pruned, unvisited, feasible, frontier = (int(fields[k]) for k in ('expected','evaluated','pruned','unvisited','feasible','frontier'))
+                    complete = fields['complete']
+                    if (min(expected, evaluated, pruned, unvisited, feasible, frontier) < 0 or
+                        expected != evaluated + pruned + unvisited or frontier > feasible or feasible > evaluated or
+                        complete not in ('0','1') or (complete == '1' and unvisited)):
+                        issue('Invalid search accounting at row ' + str(rows))
+                    scope = fields.get('scope')
+                    if scope not in (None, 'FULL', 'BOOTSTRAP_SINGLETON') or (scope == 'BOOTSTRAP_SINGLETON' and (expected > 1 or (complete == '1' and expected != 1))):
+                        issue('Invalid search scope at row ' + str(rows))
+                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set(), 'scope':scope}
+                    incomplete_searches += int(complete != '1')
+                elif event == 'ADAPTIVE17_FRONTIER':
+                    mask = int(fields['mask'])
+                    if (not search or search['opportunity'] != fields['opportunity'] or mask in search['masks'] or mask <= 0 or
+                        (search['scope'] == 'BOOTSTRAP_SINGLETON' and mask != 1)):
+                        issue('Invalid frontier member at row ' + str(rows))
+                    else:
+                        for k in ('loss','peak_lots','rbr','nrd','nsc'):
+                            if number(fields[k]) < 0:
+                                raise ValueError('Negative geometry metric: ' + k)
+                        if fields['ase'] != 'NA' and number(fields['ase']) < 0:
+                            raise ValueError('Negative spacing metric')
+                        search['masks'].add(mask)
+                elif event == 'GEOMETRY_SELECTED':
+                    selected[basket] = {k:fields[k] for k in ('mask','entries','depth') if k in fields}
+                    if fields.get('effective') == 'ADAPTIVE_17':
+                        if (not search or not search['complete'] or search['opportunity'] != fields['opportunity'] or
+                            int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier']):
+                            issue('Selected mask outside complete frontier at row ' + str(rows))
+                elif event == 'LADDER_SNAPSHOT':
+                    unique = int(fields['unique'])
+                    if not 0 <= unique <= 17 or fields['role'] not in ('current','frozen'):
+                        raise ValueError('Invalid ladder summary')
+                    snapshot = {'id':fields['snapshot'], 'role':fields['role'], 'unique':unique,
+                                'slots':set(), 'prices':{}, 'aliases':{}, 'observed':defaultdict(int)}
+                elif event == 'LADDER_LEVEL':
+                    slot, index = int(row['level']), int(fields['index'])
+                    if (not snapshot or fields['snapshot'] != snapshot['id'] or fields['role'] != snapshot['role'] or
+                        not 0 <= slot < 17 or slot in snapshot['slots']):
+                        raise ValueError('Orphan or duplicate semantic ladder slot')
+                    snapshot['slots'].add(slot)
+                    label = 'C' if slot == 8 else f'L{8-slot}' if slot < 8 else f'H{slot-8}'
+                    if fields['label'] != label:
+                        raise ValueError('Incorrect semantic ladder label')
+                    if index == -1:
+                        if fields['price'] != 'NA' or fields['aliases'] != 'NA':
+                            raise ValueError('Invalid slot must not report a price')
+                    else:
+                        price, aliases = number(fields['price']), int(fields['aliases'])
+                        if not 0 <= index < snapshot['unique'] or price <= 0 or not 0 < aliases < (1<<17):
+                            raise ValueError('Invalid normalized ladder reference')
+                        if index in snapshot['prices'] and (price != snapshot['prices'][index] or aliases != snapshot['aliases'][index]):
+                            raise ValueError('Inconsistent aliased reference')
+                        snapshot['prices'][index] = price
+                        snapshot['aliases'][index] = aliases
+                        snapshot['observed'][index] |= 1<<slot
+                elif event == 'DEAL':
+                    try:
+                        deals[basket] += sum((number(fields[k]) for k in ('profit','commission','fee','swap')), Decimal(0))
+                        deal_counts[basket] += 1
+                    except (KeyError, InvalidOperation, ValueError):
+                        unknown.add(basket)
+                elif event == 'DEAL_HISTORY_MISSING':
+                    unknown.add(basket)
+                elif event == 'BASKET_CLOSED':
+                    if basket in closed:
+                        issue(f'Duplicate close: {basket}')
+                    closed[basket] = number(fields['net'])
+                    kind, entries, filled = close_plan_metrics(fields, selected.get(basket))
+                    plan_metrics[kind] += 1
+                    plan_metrics['selected_entries'] += entries
+                    plan_metrics['filled_entries'] += filled
+                elif event == 'BASKET_CENSORED':
+                    censored.add(basket)
+            except (KeyError, ValueError, InvalidOperation, TypeError) as exc:
+                issue(f'Invalid row {rows}: {exc}')
+    except csv.Error as exc:
+        issue(f'CSV parse failure: {exc}')
+    finish_search()
+    finish_snapshot()
+    if restore_count is not None and len(active_corridors) != restore_count:
+        issue('Incomplete structural memory restore')
+    memory['active'] = len(active_corridors)
+    if counts['RUN'] != 1 or counts['RUN_END'] != 1 or not end:
+        issue('Missing or repeated RUN/RUN_END')
+    for basket, net in closed.items():
+        if basket in unknown or not deal_counts[basket] or abs(net-deals[basket]) > Decimal('0.000001'):
+            issue(f'Unreconciled closed ledger: {basket}')
+    if censored.intersection(closed):
+        issue('Closed and censored identities overlap')
+    return {'schema':schema, 'rows':rows, 'integrity_ok':not errors, 'errors':errors,
+            'closed_baskets':len(closed), 'censored_baskets':len(censored),
+            'closed_plan_metrics':plan_metrics, 'structural_memory':memory,
+            'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
+            'events':dict(counts), 'incomplete_searches':incomplete_searches,
+            'equity_drawdown':None, 'economic_qualified':False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('csv_file')
+    args = parser.parse_args()
+    with open(args.csv_file, encoding='utf-8-sig', newline='') as stream:
+        result = analyze(stream)
+    print(json.dumps(result, indent=2))
+    return 0 if result['integrity_ok'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
