@@ -100,7 +100,7 @@ void RenderDashboard(const MqlTick &tick,const VGVWAPSnapshot &macro,
   {
    if(!g_dashboard.Due(tick.time)) return;
    VGBasketView basket;
-   g_basket.View(basket);
+   g_basket.View(basket,tick.time);
    basket.current_extended=g_extended_ladder;
    if(!basket.active) basket.volatility_ready=VGVolatilityReady(micro,tick.time,g_config.pivot_tf,SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE));
    const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
@@ -159,7 +159,7 @@ void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
    const bool market_changed=minute!=g_research_minute || regimes!=g_research_regime || !same;
    const bool frozen_changed=g_basket.ResearchFrozenChanged(g_frozen_snapshot_basket,g_frozen_snapshot_filled,g_frozen_snapshot_missed);
    VGBasketView view;
-   if(market_changed || frozen_changed) g_basket.View(view);
+   if(market_changed || frozen_changed) g_basket.View(view,tick.time);
    if(frozen_changed)
      {
       ResearchExtendedLadder(id,"frozen",view.extended,view);
@@ -276,6 +276,7 @@ void OnTick()
          g_last_status="MARKET DATA UNAVAILABLE";
          Print("VWAP Grid: ",g_last_status);
         }
+      g_basket.ResearchOperationalState(tick);
       ResearchMarket(tick,macro,micro,ladder,can_start);
       RenderDashboard(tick,macro,micro,ladder,g_last_status);
       return;
@@ -311,6 +312,7 @@ void OnTick()
                   signal.pivot_index>=0 ? DoubleToString(signal.pivot,_Digits) : "n/a",
                   signal.pivot_index>=0 ? DoubleToString(signal.quote,_Digits) : "n/a");
    g_last_status=signal.reason;
+   g_basket.ResearchOperationalState(tick);
    ResearchMarket(tick,macro,micro,ladder,can_start);
    RenderDashboard(tick,macro,micro,ladder,g_last_status);
   }

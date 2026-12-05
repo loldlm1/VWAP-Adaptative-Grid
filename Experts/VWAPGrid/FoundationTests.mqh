@@ -13,6 +13,7 @@
 #include "ExtendedPlanning.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
+#include "OperationalState.mqh"
 
 // --- Shared assertions and fixtures ---
 int g_failures=0;
@@ -1499,6 +1500,63 @@ void AdaptiveCostScenarios()
          "Paid ledger charge counted once; new leg pays entry plus future exit only");
   }
 
+bool OperationalMatches(const VGOperationalFacts &facts,const string expected_state,const string expected_reason)
+  {
+   string reason;
+   const string state=VGOperationalState(facts,reason);
+   return state==expected_state && reason==expected_reason;
+  }
+
+void OperationalStateScenarios()
+  {
+   VGOperationalFacts f; ZeroMemory(f);
+   f.phase=VG_ACTIVE; f.storage_ok=true; f.memory_ok=true; f.config_matches=true;
+   f.add_ready=true; f.risk_known=true;
+   Check(OperationalMatches(f,"RECONCILING","DEAL_HISTORY"),"Unknown ledger shows reconciliation instead of active");
+   f.ledger_ready=true;
+   Check(OperationalMatches(f,"ACTIVE","ADDS_READY"),"Successful ledger reconciliation immediately clears waiting status");
+   f.add_ready=false;
+   Check(OperationalMatches(f,"PAUSE_ADDS","ADD_GATE"),"Paused additions remain distinct from reconciliation");
+   f.recovery_only=true;
+   Check(OperationalMatches(f,"RECOVERY_ONLY","FROZEN_PLAN"),"Frozen recovery-only state stays explicit");
+   f.trailing=true;
+   Check(OperationalMatches(f,"PROTECTION_ACTIVE","COMMITTED_STOP"),"Committed stop visible after ledger recovery");
+   f.ledger_ready=false;
+   Check(OperationalMatches(f,"RECONCILING","DEAL_HISTORY"),"Pending ledger takes priority over ordinary protected state");
+   f.ledger_ready=true; f.risk_overrun=true;
+   Check(OperationalMatches(f,"RISK_OVERRUN","BUDGET_EXCEEDED"),"Current risk overrun takes priority over protection");
+   f.phase=VG_CLOSING;
+   Check(OperationalMatches(f,"CLOSING","CLOSE_IN_PROGRESS"),"Closing takes priority over prior risk and wait status");
+   f.memory_ok=false;
+   Check(OperationalMatches(f,"RECOVERY_REQUIRED","MEMORY"),"Unresolved closure memory takes priority over closing");
+   f.storage_ok=false;
+   Check(OperationalMatches(f,"RECOVERY_REQUIRED","STORAGE"),"Storage failure is never hidden by prior protection");
+   f.storage_ok=true; f.memory_ok=true; f.phase=VG_RECOVERY;
+   Check(OperationalMatches(f,"RECOVERY_REQUIRED","RECOVERY_PHASE"),"Ownership or recovery phase cannot be reported active");
+   f.phase=VG_ACTIVE; f.unprotected=true;
+   Check(OperationalMatches(f,"RECOVERY_REQUIRED","BROKER_PROTECTION"),"Missing broker protection remains urgent even after reconciliation");
+   f.unprotected=false; f.pending_entry=true; f.pending_overdue=true;
+   Check(OperationalMatches(f,"RECOVERY_REQUIRED","ENTRY_EVIDENCE"),"Overdue entry evidence remains a recovery warning");
+   f.pending_overdue=false; f.risk_overrun=false;
+   Check(OperationalMatches(f,"RECONCILING","ENTRY_INTENT"),"Pending entry is distinguishable from ledger waiting");
+   f.pending_entry=false; f.trailing=false; f.recovery_only=false; f.risk_known=false;
+   Check(OperationalMatches(f,"PAUSE_ADDS","RISK_UNAVAILABLE"),"Missing risk valuation does not show additions ready");
+   f.risk_known=true; f.config_matches=false;
+   Check(OperationalMatches(f,"PAUSE_ADDS","CONFIG_MISMATCH"),"Changed input anchors keep the view paused");
+   f.phase=VG_FLAT; f.ledger_ready=false;
+   Check(OperationalMatches(f,"FLAT","NO_BASKET"),"Closed basket cannot retain an active reconciliation warning");
+   const string old_wait="RECOVERY REQUIRED: waiting for deal history";
+   Check(VGOperationalLabel("PROTECTION_ACTIVE","COMMITTED_STOP",old_wait,"READY")=="PROTECTION ACTIVE" &&
+         VGOperationalLabel("ACTIVE","ADDS_READY",old_wait,"READY")=="ACTIVE",
+         "Display ignores the historical wait once the current basket is ready");
+   Check(VGOperationalLabel("CLOSING","CLOSE_IN_PROGRESS",old_wait,"READY")=="CLOSING" &&
+         VGOperationalLabel("RECOVERY_REQUIRED","MEMORY",old_wait,"ATTRIBUTION_UNRESOLVED")=="RECOVERY REQUIRED: ATTRIBUTION_UNRESOLVED",
+         "Display preserves current closing and memory failure rather than stale wait");
+   Check(VGOperationalLabel("FLAT","NO_BASKET",old_wait,"READY")=="FLAT" &&
+         VGOperationalLabel("FLAT","NO_BASKET","ENTRY BLOCKED: structural memory","READY")=="ENTRY BLOCKED: structural memory",
+         "Display clears stale active warning when flat but retains actionable flat rejection");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
@@ -1508,6 +1566,7 @@ int VGRunFoundationTests()
    StructuralStoreScenarios();
    StructuralClosureScenarios();
    CloseReceiptScenarios();
+   OperationalStateScenarios();
    AdaptiveAdditionGateScenarios();
    ExtendedPlanningScenarios();
    PlannerOracleScenarios();

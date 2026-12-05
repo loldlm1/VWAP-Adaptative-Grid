@@ -112,6 +112,8 @@ def analyze(stream):
     attribution_details = Counter()
     attribution_latest = {}
     attribution_unknown = 0
+    operational_states = Counter()
+    last_operational = None
     censored = set()
     errors = []
     schema, end, rows = None, False, 0
@@ -210,6 +212,23 @@ def analyze(stream):
                         not (record[3] <= price < record[4] if direction == 1 else record[4] < price <= record[3])):
                         raise ValueError('Invalid blocked structural crossing')
                     memory['blocked_raw_crosses'] += 1
+                elif event == 'OPERATIONAL_STATE':
+                    state, reason = fields['state'], fields['reason']
+                    allowed = {
+                        'FLAT': {'NO_BASKET'}, 'ACTIVE': {'ADDS_READY'},
+                        'RECONCILING': {'DEAL_HISTORY', 'ENTRY_INTENT'},
+                        'PAUSE_ADDS': {'ADD_GATE', 'CONFIG_MISMATCH', 'RISK_UNAVAILABLE'},
+                        'RECOVERY_ONLY': {'FROZEN_PLAN'}, 'PROTECTION_ACTIVE': {'COMMITTED_STOP'},
+                        'RISK_OVERRUN': {'BUDGET_EXCEEDED'}, 'CLOSING': {'CLOSE_IN_PROGRESS'},
+                        'RECOVERY_REQUIRED': {'STORAGE', 'MEMORY', 'RECOVERY_PHASE', 'BROKER_PROTECTION', 'ENTRY_EVIDENCE'},
+                    }
+                    transition = (basket, state, reason)
+                    if (schema != '5' or set(fields) != {'state', 'reason'} or basket < 0 or
+                        (state == 'FLAT' and basket != 0) or reason not in allowed.get(state, ()) or
+                        transition == last_operational or int(row['time_msc']) <= 0):
+                        raise ValueError('Invalid operational state transition')
+                    operational_states[state] += 1
+                    last_operational = transition
                 elif event == 'CLOSURE_ATTRIBUTION':
                     cause, detail = fields['cause'], fields['detail']
                     allowed = {
@@ -328,6 +347,7 @@ def analyze(stream):
     return {'schema':schema, 'rows':rows, 'integrity_ok':not errors, 'errors':errors,
             'closed_baskets':len(closed), 'censored_baskets':len(censored),
             'closed_plan_metrics':plan_metrics, 'structural_memory':memory,
+            'operational_states':dict(operational_states),
             'closure_attribution':{'details':dict(attribution_details), 'unresolved_events':attribution_unknown,
                                    'unresolved_baskets':sum(c == 'VG_STRUCTURAL_UNKNOWN' for c in attribution_latest.values())},
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,

@@ -15,6 +15,38 @@ def export(rows):
 
 
 class ResearchTests(unittest.TestCase):
+    def test_operational_state_transitions_and_legacy_status(self):
+        rows = [(0,'RUN','schema=5'),
+                (1,'STATUS','RECOVERY REQUIRED: waiting for deal history'),
+                (1,'OPERATIONAL_STATE','state=RECONCILING;reason=DEAL_HISTORY'),
+                (1,'OPERATIONAL_STATE','state=PROTECTION_ACTIVE;reason=COMMITTED_STOP'),
+                (1,'OPERATIONAL_STATE','state=CLOSING;reason=CLOSE_IN_PROGRESS'),
+                (0,'OPERATIONAL_STATE','state=FLAT;reason=NO_BASKET'),
+                (0,'RUN_END','complete=1;rows=7')]
+        result = analyze(export(rows))
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['operational_states'], {'RECONCILING':1,'PROTECTION_ACTIVE':1,'CLOSING':1,'FLAT':1})
+        historical = analyze(export([(0,'RUN','schema=4'),(0,'RUN_END','complete=1')]))
+        self.assertTrue(historical['integrity_ok'])
+        self.assertEqual(historical['operational_states'], {})
+
+    def test_operational_state_rejects_mismatched_reason_or_duplicate(self):
+        for invalid in ('state=ACTIVE;reason=DEAL_HISTORY',
+                        'state=RECONCILING;reason=UNKNOWN_PROPERTY',
+                        'state=RECOVERY_REQUIRED;reason=STORAGE;broker_id=123',
+                        'state=FLAT;reason=NO_BASKET'):
+            with self.subTest(detail=invalid):
+                rows = [(0,'RUN','schema=5'),
+                        (1,'OPERATIONAL_STATE','state=RECONCILING;reason=DEAL_HISTORY'),
+                        (1,'OPERATIONAL_STATE',invalid),
+                        (0,'RUN_END','complete=1;rows=4')]
+                self.assertFalse(analyze(export(rows))['integrity_ok'])
+        rows = [(0,'RUN','schema=5'),
+                (1,'OPERATIONAL_STATE','state=RECONCILING;reason=DEAL_HISTORY'),
+                (1,'OPERATIONAL_STATE','state=RECONCILING;reason=DEAL_HISTORY'),
+                (0,'RUN_END','complete=1;rows=4')]
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
     def test_closure_attribution_diagnostic_is_bounded_and_typed(self):
         rows = [(0,'RUN','schema=5'),
                 (1,'CLOSURE_ATTRIBUTION','cause=VG_STRUCTURAL_UNKNOWN;detail=EXPERT_CLOSE_LINK_UNAVAILABLE;receipts=1'),

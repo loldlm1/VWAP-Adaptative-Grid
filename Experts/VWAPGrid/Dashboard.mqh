@@ -801,8 +801,8 @@ public:
          for(int i=0;i<count;i++) PaintRow(i,rows[first+i]);
          for(int i=count;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
-         const bool urgent=basket.memory_status!="READY" || basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
-         const string status=(basket.risk_overrun ? "RISK OVERRUN - ADDITIONS BLOCKED" : basket.status);
+         const bool urgent=basket.status_urgent;
+         const string status=basket.status;
          const int footer=m_y+32+count*m_row_step;
          Label("status",m_x+10,footer,Short(status,m_panel_width<300 ? 32 : 49),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);
          Label("signal",m_x+10,footer+15,Short(signal_status,m_panel_width<300 ? 34 : 52),VG_UI_LABEL,8);

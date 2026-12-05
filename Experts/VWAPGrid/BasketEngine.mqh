@@ -8,6 +8,7 @@
 #include "ExtendedPlanning.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
+#include "OperationalState.mqh"
 
 struct VGBasketView
   {
@@ -42,6 +43,7 @@ struct VGBasketView
    double be,tp,trail,invalidation,be_net,tp_net,trail_net,invalidation_net;
    bool be_valid,tp_valid,trail_valid,invalidation_valid;
    string status;
+   bool status_urgent;
   };
 
 class CVGBasketEngine
@@ -49,6 +51,8 @@ class CVGBasketEngine
 private:
    VGConfig m_config;
    string m_symbol,m_path,m_status;
+   string m_operational_state,m_operational_reason;
+   long m_operational_identity;
    int m_lock;
    bool m_tester,m_dirty,m_cost_known,m_net_known,m_io_ok;
    double m_cost,m_entry_cost,m_deal_net,m_base,m_min,m_max,m_step;
@@ -115,6 +119,22 @@ private:
                StringFind(status,"ENTRY REJECTED:")==0 ? "ENTRY_REJECTED" : status);
          if(!MQLInfoInteger(MQL_OPTIMIZATION)) Print("VWAP Grid: ",status);
         }
+     }
+
+   string CurrentOperationalState(const datetime now,string &reason)
+     {
+      VGOperationalFacts f; ZeroMemory(f);
+      f.phase=m_record.phase; f.storage_ok=m_io_ok;
+      f.memory_ok=m_memory_status=="READY" && StructuralMemoryReady();
+      f.ledger_ready=m_reconciled && m_net_known && !m_dirty;
+      f.pending_entry=m_record.pending_level>0;
+      f.pending_overdue=f.pending_entry && m_record.pending_time>0 && now>m_record.pending_time+5;
+      f.unprotected=m_unprotected;
+      f.risk_known=!VGNormalizedPolicy(m_record.planning_policy) || VGValidNumber(m_actual_risk);
+      f.risk_overrun=m_risk_overrun; f.trailing=m_record.trailing_armed;
+      f.recovery_only=m_record.recovery_only; f.config_matches=m_config_matches;
+      f.add_ready=m_add_baseline;
+      return VGOperationalState(f,reason);
      }
 
    void ResetRecord()
@@ -2059,6 +2079,7 @@ public:
       m_have_cost_evidence=VGReadTesterCostEvidence(m_cost_evidence);
       m_retry=0; m_sl_retry=0; m_history_retry=0; m_cost_retry=0; m_reconciled=false; m_config_matches=true; m_sequence=0; m_opportunity=0; m_status="";
       m_add_baseline=false; m_previous_add=0.0;
+      m_operational_state=""; m_operational_reason=""; m_operational_identity=0;
       m_closed_count=0; m_winners=0; m_closed_net=0.0; m_worst_result=0.0;
       m_max_drawdown=0.0; m_max_exposure=0.0; m_metric_save=0; m_unprotected=false;
       ZeroMemory(m_memory); m_memory_generation=0; m_last_memory_ms=0; m_memory_scope=0;
@@ -2123,7 +2144,22 @@ public:
      }
 
    void TradeChanged() { m_dirty=true; m_cost_history_dirty=true; }
-   string State() { return m_status; }
+   string State()
+     {
+      string reason;
+      const string state=CurrentOperationalState(TimeCurrent(),reason);
+      return VGOperationalLabel(state,reason,m_status,m_memory_status);
+     }
+   // Sample only after the tick's decision paths, independently of rendering.
+   void ResearchOperationalState(const MqlTick &tick)
+     {
+      if(!vg_research.Enabled() || tick.time_msc<=0) return;
+      string reason;
+      const string state=CurrentOperationalState(tick.time,reason);
+      if(state==m_operational_state && reason==m_operational_reason && m_record.identity==m_operational_identity) return;
+      m_operational_state=state; m_operational_reason=reason; m_operational_identity=m_record.identity;
+      vg_research.Event("OPERATIONAL_STATE",m_record.identity,0,"state="+state+";reason="+reason);
+     }
    VG_DIRECTION Direction() { return m_record.phase==VG_FLAT ? VG_NEUTRAL : m_record.plan.direction; }
    bool Flat() { return m_record.phase==VG_FLAT && m_io_ok; }
    void ResearchCostContext() { EmitCostModel(); }
@@ -2583,7 +2619,7 @@ public:
      }
 
    // Rendering receives a copy; no trading decision reads this view.
-   void View(VGBasketView &out)
+   void View(VGBasketView &out,const datetime now)
      {
       ZeroMemory(out);
       out.memory_ready=StructuralMemoryReady(); out.memory_status=m_memory_status;
@@ -2606,7 +2642,11 @@ public:
            }
         }
       out.phase=m_record.phase;
-      out.status=(m_status=="" ? "FLAT" : m_status);
+      string operational_reason;
+      const string operational=CurrentOperationalState(now,operational_reason);
+      out.status=VGOperationalLabel(operational,operational_reason,m_status,m_memory_status);
+      out.status_urgent=operational=="RECOVERY_REQUIRED" || operational=="CLOSING" ||
+                        operational=="RISK_OVERRUN" || operational=="RECONCILING";
       out.cost_known=m_cost_known; out.cost_quality=m_cost_quality;
       out.macro_tf=m_config.macro_tf; out.pivot_tf=m_config.pivot_tf; out.micro_tf=m_config.micro_tf;
       out.profile_name=EnumToString(m_config.profile)+(m_config.custom_profile ? " CUSTOM" : "");
@@ -2614,7 +2654,7 @@ public:
       out.reserved_risk=m_record.reservation_known ? m_record.reserved_risk : EMPTY_VALUE;
       if(!StrategyCeiling(out.strategy_ceiling)) out.strategy_ceiling=EMPTY_VALUE;
       out.recovery_only=m_record.recovery_only;
-      out.add_control=m_record.recovery_only ? "RECOVERY_ONLY" : (m_add_baseline ? "ACTIVE" : "PAUSE_ADDS");
+      out.add_control=m_record.recovery_only ? "RECOVERY_ONLY" : (operational=="ACTIVE" ? "ACTIVE" : "PAUSE_ADDS");
       out.extended=m_record.extended;
       out.exit_policy=(m_record.phase==VG_FLAT ? m_config.exit_policy : m_record.exit_policy);
       out.profit_lock_percent=(m_record.phase==VG_FLAT ? m_config.profit_lock_percent : m_record.profit_lock_percent);
