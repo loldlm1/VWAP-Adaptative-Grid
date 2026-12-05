@@ -114,6 +114,12 @@
 - **Preset normalization:** explicit conversion of a known preset into the supported public configuration, reporting retired fields and requiring confirmation for behavior-changing defaults or unsupported custom triplets. Not an assurance of strategy equivalence.
 
 - **Selected fill ratio**: distinct confirmed filled levels divided by selected mask cardinality (`planned_entries`), not structural depth (`planned_depth`). Historical close `planned` / `fill_ratio` retain depth semantics. Unknown historical cardinality is not assumed to be depth.
+- **Operational state:** Read-only projection of the current basket phase, storage, memory, ledger, pending execution, protection and addition gate; distinct from historical status messages.
+- **OPERATIONAL_STATE:** Schema-5 transition event emitted when basket identity, operational state or reason changes. It is observational only and is not an execution or admission input.
+- **ACTIVE:** Operational state indicating that the addition baseline is seeded; it does not guarantee a later order will pass final checks.
+- **RECONCILING:** Temporary wait for deal-history or entry-intent evidence; distinct from persistent recovery.
+- **PAUSE_ADDS:** Temporary addition gate that requires a later fresh crossing after the gate reopens.
+- **PROTECTION_ACTIVE:** A committed group stop is active in the engine; this does not by itself prove broker-stop synchronization.
 
 ## A03 structural memory
 
