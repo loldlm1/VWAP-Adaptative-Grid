@@ -64,7 +64,7 @@ private:
    VGCloseEvidence m_close_proof;
    long m_memory_generation,m_last_memory_ms;
    datetime m_closure_retry;
-   string m_memory_status;
+   string m_memory_status,m_attribution_status;
    ulong m_memory_scope;
    bool m_memory_mask_valid;
    int m_memory_mask_count,m_memory_buy_mask,m_memory_sell_mask;
@@ -120,7 +120,7 @@ private:
    void ResetRecord()
      {
       VGInitFlatRecord(m_record);
-      ZeroMemory(m_close_proof);
+      ZeroMemory(m_close_proof); m_attribution_status="";
       m_live_count=0;
       m_deal_net=0.0;
       m_net_known=true;
@@ -161,7 +161,12 @@ private:
                VGReadMemoryEnvelope(m_path,FILE_COMMON,prior,m_record,m_memory,m_close_proof,basket_valid);
             return false;
            }
-         if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=9;migrated=0;phase="+EnumToString(m_record.phase));
+         VGMemorySeal current;
+         if(!VGReadMemorySeal(m_path+".seal",FILE_COMMON,m_memory_scope,current)) return false;
+         const bool migrated=current.schema==9;
+         if(migrated && !Save()) return false;
+         if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,
+            "schema=10;migrated="+IntegerToString((int)migrated)+";phase="+EnumToString(m_record.phase));
          return true;
         }
       // An unsealed temporary file may contain an interrupted intent.
@@ -212,7 +217,7 @@ private:
       if(!valid) return false;
       m_record=stored;
       if(m_record.identity>0) m_memory.last_identity=m_record.identity;
-      if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=9;migrated=1;phase="+EnumToString(m_record.phase));
+      if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=10;migrated=1;phase="+EnumToString(m_record.phase));
       if(!Save())
         {
          // Preserve the decoded ownership and known stop in memory.
@@ -264,13 +269,13 @@ private:
          VGValidQuote(tick.bid,tick.ask) && tick.bid>0.0 && tick.ask>0.0)
         {
          const double quote=m_record.plan.direction==VG_BUY ? tick.bid : tick.ask;
-         if(reason=="invalidation" && VGBoundaryReached(m_record.plan,quote) && m_close_proof.trigger_ms==0)
+         if(reason=="invalidation" && VGBoundaryReached(m_record.plan,quote) && m_close_proof.core.trigger_ms==0)
            {
-            m_close_proof.origin=m_record.identity; m_close_proof.trigger_ms=tick.time_msc;
-            m_close_proof.trigger_quote=quote; proof_changed=true;
+            m_close_proof.core.origin=m_record.identity; m_close_proof.core.trigger_ms=tick.time_msc;
+            m_close_proof.core.trigger_quote=quote; proof_changed=true;
            }
-         else if(reason!="invalidation" && m_record.phase!=VG_CLOSING && m_close_proof.other_ms==0)
-           { m_close_proof.origin=m_record.identity; m_close_proof.other_ms=tick.time_msc; proof_changed=true; }
+         else if(reason!="invalidation" && m_record.phase!=VG_CLOSING && m_close_proof.core.other_ms==0)
+           { m_close_proof.core.origin=m_record.identity; m_close_proof.core.other_ms=tick.time_msc; proof_changed=true; }
         }
       if(m_record.phase!=VG_CLOSING)
         {
@@ -1242,10 +1247,11 @@ private:
       m_record.close_time=tick.time;
       m_record.close_tag=(long)tick.time_msc;
       m_record.close_retcode=0;
-      if(m_record.planning_policy==ADAPTIVE_17 && m_close_proof.origin==m_record.identity)
+      if(m_record.planning_policy==ADAPTIVE_17 && m_close_proof.core.origin==m_record.identity)
         {
-         m_close_proof.pending_tag=m_record.close_tag; m_close_proof.pending_member=leg.identifier;
-         m_close_proof.pending_cause=m_close_proof.trigger_ms>0 ? VG_STRUCTURAL_INTENT : VG_STRUCTURAL_OTHER;
+         m_close_proof.pending_response_deal=0;
+         m_close_proof.core.pending_tag=m_record.close_tag; m_close_proof.core.pending_member=leg.identifier;
+         m_close_proof.core.pending_cause=m_close_proof.core.trigger_ms>0 ? VG_STRUCTURAL_INTENT : VG_STRUCTURAL_OTHER;
         }
       // Even when storage is impaired, never issue a duplicate unknown close.
       // A persistence failure blocks new exposure but must not prevent
@@ -1263,6 +1269,7 @@ private:
               VGRNum(req.volume),VGRNum(req.price),VGRNum(res.volume),VGRNum(res.price),VGRNum(Exposure())));
       m_record.close_order=res.order;
       m_record.close_retcode=res.retcode;
+      if(m_close_proof.core.pending_tag!=0) m_close_proof.pending_response_deal=res.deal;
       if(!sent) Status("CLOSING: close request not confirmed");
       if(VGDefiniteReject(res.retcode) && res.deal==0 && res.order==0)
         {
@@ -1783,6 +1790,14 @@ private:
                (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=m_config.magic ||
                (ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID)!=m_record.close_identifier ||
                HistoryOrderGetString(order,ORDER_COMMENT)!=tag) continue;
+            if(m_record.planning_policy==ADAPTIVE_17)
+              {
+               long actual_tag,type;
+               if(!VGOwnCloseOrder(order,m_record.close_identifier,m_symbol,m_config.magic,actual_tag) ||
+                  actual_tag!=m_record.close_tag || !HistoryOrderGetInteger(order,ORDER_TYPE,type) ||
+                  type!=(m_record.plan.direction==VG_BUY ? ORDER_TYPE_SELL : ORDER_TYPE_BUY))
+                 { ambiguous=true; break; }
+              }
             if(match!=0 && match!=order) { ambiguous=true; break; }
             match=order;
            }
@@ -1797,31 +1812,24 @@ private:
       const bool resolved=VGCloseResolved(order_known,terminal,m_record.close_volume,
                                          remaining,executed,has_exit,m_record.close_retcode);
       if(!resolved) return;
-      if(m_close_proof.pending_cause==VG_STRUCTURAL_INTENT && m_close_proof.linked_deal==0)
+      // Preserve exact request/response provenance for both kinds of close
+      // before releasing the pending slot. Reconcile() commits these together.
+      if(m_record.planning_policy==ADAPTIVE_17 && m_close_proof.core.pending_cause!=VG_STRUCTURAL_UNKNOWN &&
+         m_close_proof.pending_response_deal!=0)
         {
-         ulong deal,order;
-         if(VGFindLinkedClose(m_symbol,m_config.magic,m_close_proof.pending_member,m_close_proof.pending_tag,
-                              m_record.close_order,m_close_proof.trigger_ms,deal,order))
-           {
-            m_close_proof.linked_deal=deal; m_close_proof.linked_order=order;
-            m_close_proof.linked_member=m_close_proof.pending_member; m_close_proof.linked_tag=m_close_proof.pending_tag;
-           }
-         else if(m_close_proof.uncertain_tag==0 && remaining<m_record.close_volume-1e-8)
-           {
-            m_close_proof.uncertain_tag=m_close_proof.pending_tag; m_close_proof.uncertain_member=m_close_proof.pending_member;
-            m_close_proof.uncertain_order=m_record.close_order;
-           }
+         const ulong response_order=VGResponseCloseOrder(m_close_proof.pending_response_deal,m_record.close_identifier,
+                  m_symbol,m_record.close_tag,m_record.plan.direction);
+         if(m_record.close_order==0) m_record.close_order=response_order;
+         else if(response_order!=0 && response_order!=m_record.close_order) m_close_proof.receipt_overflow=true;
         }
-      ClearCloseProofSlot();
-      m_record.close_ticket=0; m_record.close_order=0; m_record.close_identifier=0;
-      m_record.close_volume=0.0; m_record.close_time=0; m_record.close_tag=0; m_record.close_retcode=0;
-      changed=true;
+      if(VGFinishCloseReconciliation(m_record,m_close_proof,remaining,resolved)) changed=true;
      }
 
    void ClearCloseProofSlot()
      {
-      m_close_proof.pending_tag=0; m_close_proof.pending_member=0;
-      m_close_proof.pending_cause=VG_STRUCTURAL_UNKNOWN;
+      m_close_proof.core.pending_tag=0; m_close_proof.core.pending_member=0;
+      m_close_proof.core.pending_cause=VG_STRUCTURAL_UNKNOWN;
+      m_close_proof.pending_response_deal=0;
      }
 
    void MemoryStatus(const string value)
@@ -1848,13 +1856,22 @@ private:
       if(m_closure_retry==tick.time) return;
       m_closure_retry=tick.time;
       VG_STRUCTURAL_CAUSE cause=VG_STRUCTURAL_OTHER;
-      if(m_record.planning_policy==ADAPTIVE_17 && m_deal_net<0.0)
-         cause=VGClassifyStructuralClosure(m_record,m_close_proof,m_symbol,m_config.magic);
+      string detail="NOT_NEGATIVE_OR_LEGACY";
+      if(m_close_proof.receipt_overflow) { cause=VG_STRUCTURAL_UNKNOWN; detail="RECEIPT_CAPACITY_OR_CONFLICT"; }
+      else if(m_record.planning_policy==ADAPTIVE_17 && m_deal_net<0.0)
+         cause=VGClassifyStructuralClosure(m_record,m_close_proof,m_symbol,m_config.magic,detail);
+      if(m_record.planning_policy==ADAPTIVE_17 && detail!=m_attribution_status)
+        {
+         m_attribution_status=detail;
+         if(vg_research.Enabled()) vg_research.Event("CLOSURE_ATTRIBUTION",m_record.identity,0,
+            "cause="+EnumToString(cause)+";detail="+detail+";receipts="+IntegerToString(m_close_proof.receipt_count));
+        }
       const VG_DISARM_DECISION decision=VGDisarmDecision(true,m_reconciled && m_net_known && !m_dirty,m_deal_net,cause);
       VGStructuralMemory next=m_memory;
       VGStructuralCorridor corridor; ZeroMemory(corridor);
       string failure="";
-      if(decision==VG_DISARM_UNRESOLVED) failure="ATTRIBUTION_UNRESOLVED";
+      if(m_close_proof.receipt_overflow) failure="RECEIPT_CAPACITY_OR_CONFLICT";
+      else if(decision==VG_DISARM_UNRESOLVED) failure="ATTRIBUTION_UNRESOLVED";
       else if(decision==VG_DISARM_REQUIRED)
         {
          if(!VGMakeCorridor(m_record.plan,m_record.identity,tick.time_msc,cause,corridor)) failure="FROZEN_GEOMETRY_INVALID";
@@ -1864,7 +1881,8 @@ private:
         {
          // Preserve the frozen basket and reservation, retry after evidence or rearm.
          if(m_record.phase!=VG_CLOSING) { m_record.phase=VG_CLOSING; Save(); }
-         MemoryStatus(failure); Status("RECOVERY REQUIRED: "+failure); return;
+         MemoryStatus(failure); Status("RECOVERY REQUIRED: "+failure+
+            (failure=="ATTRIBUTION_UNRESOLVED" ? " ("+detail+")" : "")); return;
         }
       if(m_record.identity<=next.last_handoff || m_record.identity>next.last_identity)
         { m_record.phase=VG_CLOSING; MemoryStatus("ORIGIN_CONFLICT"); Status("RECOVERY REQUIRED: duplicate closure identity"); return; }

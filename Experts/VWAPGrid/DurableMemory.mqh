@@ -2,14 +2,30 @@
 #define VWAP_GRID_DURABLE_MEMORY_MQH
 #include "BasketState.mqh"
 
-// Schema 9 is an envelope, NOT a change to the historical schema-8 basket layout.
+// Schemas 9 and 10 are envelopes; the historical schema-8 basket layout is unchanged.
 // A separate checked seal distinguishes initialized ownership from first use.
-struct VGCloseEvidence
+struct VGCloseEvidenceV9
   {
    long origin,trigger_ms,other_ms,pending_tag,linked_tag,uncertain_tag;
    double trigger_quote;
    ulong pending_member,linked_member,linked_order,linked_deal,uncertain_member,uncertain_order;
    VG_STRUCTURAL_CAUSE pending_cause;
+  };
+// A receipt is scoped to the durable owned request, never just a matching price.
+#define VG_CLOSE_RECEIPT_CAPACITY 128
+struct VGCloseReceipt
+  {
+   ulong member,order,response_deal;
+   long tag;
+   VG_STRUCTURAL_CAUSE cause;
+  };
+struct VGCloseEvidence
+  {
+   VGCloseEvidenceV9 core;
+   ulong pending_response_deal;
+   int receipt_count;
+   bool receipt_overflow,legacy_unlinked;
+   VGCloseReceipt receipts[VG_CLOSE_RECEIPT_CAPACITY];
   };
 struct VGMemoryHeader
   {
@@ -31,7 +47,7 @@ void VGInitFlatRecord(VGBasketRecord &record)
    record.profit_lock_percent=50.0; record.trail_reached=-1; record.phase=VG_FLAT;
   }
 
-bool VGValidateCloseEvidence(const VGBasketRecord &record,const VGCloseEvidence &proof)
+bool VGValidateCloseEvidenceV9(const VGBasketRecord &record,const VGCloseEvidenceV9 &proof)
   {
    if(proof.origin==0)
      return proof.trigger_ms==0 && proof.other_ms==0 && proof.pending_tag==0 && proof.pending_member==0 &&
@@ -62,6 +78,82 @@ bool VGValidateCloseEvidence(const VGBasketRecord &record,const VGCloseEvidence 
    if(proof.linked_order==0 || proof.linked_member==0 || proof.trigger_ms==0 || proof.linked_tag<proof.trigger_ms) return false;
    for(int i=0;i<record.member_count;i++) if(record.ids[i]==proof.linked_member) return true;
    return false;
+  }
+
+bool VGReceiptMember(const VGBasketRecord &record,const ulong member)
+  {
+   if(record.member_count<0 || record.member_count>VG_MAX_MEMBERS) return false;
+   for(int i=0;i<record.member_count;i++) if(record.ids[i]==member && member!=0) return true;
+   return false;
+  }
+
+bool VGValidCloseReceipt(const VGBasketRecord &record,const VGCloseEvidenceV9 &core,const VGCloseReceipt &receipt)
+  {
+   return core.origin==record.identity && core.origin>0 && VGReceiptMember(record,receipt.member) &&
+          receipt.tag>0 &&
+          ((receipt.cause==VG_STRUCTURAL_INTENT && core.trigger_ms>0 && receipt.tag>=core.trigger_ms) ||
+           (receipt.cause==VG_STRUCTURAL_OTHER && core.other_ms>0 && receipt.tag>=core.other_ms));
+  }
+
+bool VGValidateCloseEvidence(const VGBasketRecord &record,const VGCloseEvidence &proof)
+  {
+   if(record.member_count<0 || record.member_count>VG_MAX_MEMBERS ||
+      !VGValidateCloseEvidenceV9(record,proof.core) || proof.receipt_count<0 ||
+      proof.receipt_count>VG_CLOSE_RECEIPT_CAPACITY ||
+      (proof.pending_response_deal!=0 && proof.core.pending_tag==0)) return false;
+   if(proof.core.origin==0 && (proof.receipt_count!=0 || proof.receipt_overflow || proof.legacy_unlinked)) return false;
+   for(int i=0;i<proof.receipt_count;i++)
+     {
+      const VGCloseReceipt r=proof.receipts[i];
+      if(!VGValidCloseReceipt(record,proof.core,r)) return false;
+      for(int j=0;j<i;j++)
+         if((r.order!=0 && r.order==proof.receipts[j].order) ||
+            (r.response_deal!=0 && r.response_deal==proof.receipts[j].response_deal) ||
+            (r.member==proof.receipts[j].member && r.tag==proof.receipts[j].tag)) return false;
+     }
+   return true;
+  }
+
+// Called only after terminal/ledger reconciliation. Preserve the request's
+// exact cause and response IDs before clearing its pending slot. A missing
+// response ID is not a fabricated match: later exact history linkage is needed.
+bool VGRememberResolvedClose(const VGBasketRecord &record,VGCloseEvidence &proof,const double remaining,const bool resolved)
+  {
+   if(!resolved || !VGValidNumber(remaining) || remaining< -1e-8 ||
+      !VGValidNumber(record.close_volume) || record.close_volume<=0.0 ||
+      remaining>record.close_volume+1e-8) return false;
+   if(remaining>=record.close_volume-1e-8 || proof.core.pending_cause==VG_STRUCTURAL_UNKNOWN) return true;
+   VGCloseReceipt r; ZeroMemory(r);
+   r.member=proof.core.pending_member; r.tag=proof.core.pending_tag; r.cause=proof.core.pending_cause;
+   r.order=record.close_order; r.response_deal=proof.pending_response_deal;
+   if(r.member!=record.close_identifier || r.tag!=record.close_tag || !VGValidCloseReceipt(record,proof.core,r) ||
+      proof.receipt_count<0 || proof.receipt_count>VG_CLOSE_RECEIPT_CAPACITY) return false;
+   for(int i=0;i<proof.receipt_count;i++)
+     {
+      const VGCloseReceipt prior=proof.receipts[i];
+      if((r.order!=0 && r.order==prior.order) || (r.response_deal!=0 && r.response_deal==prior.response_deal) ||
+         (r.member==prior.member && r.tag==prior.tag))
+         return r.member==prior.member && r.tag==prior.tag && r.cause==prior.cause &&
+                r.order==prior.order && r.response_deal==prior.response_deal;
+     }
+   if(proof.receipt_count==VG_CLOSE_RECEIPT_CAPACITY) return false;
+   proof.receipts[proof.receipt_count++]=r;
+   return true;
+  }
+
+// The production reconciliation seam: retain proof before retiring the request.
+// A receipt capacity/conflict is durable and blocks admission, not protective exits.
+bool VGFinishCloseReconciliation(VGBasketRecord &record,VGCloseEvidence &proof,const double remaining,const bool resolved)
+  {
+   if(!resolved || record.close_ticket==0 || !VGValidNumber(record.close_volume) || record.close_volume<=0.0 ||
+      !VGValidNumber(remaining) || remaining< -1e-8 || remaining>record.close_volume+1e-8) return false;
+   if(record.planning_policy==ADAPTIVE_17 && proof.core.pending_cause!=VG_STRUCTURAL_UNKNOWN &&
+      !VGRememberResolvedClose(record,proof,remaining,resolved)) proof.receipt_overflow=true;
+   proof.core.pending_tag=0; proof.core.pending_member=0; proof.core.pending_cause=VG_STRUCTURAL_UNKNOWN;
+   proof.pending_response_deal=0;
+   record.close_ticket=0; record.close_order=0; record.close_identifier=0;
+   record.close_volume=0.0; record.close_time=0; record.close_tag=0; record.close_retcode=0;
+   return true;
   }
 
 bool VGValidateMemoryPayload(const VGBasketRecord &record,const VGStructuralMemory &memory,const VGCloseEvidence &proof)
@@ -97,7 +189,7 @@ bool VGReadMemorySeal(const string path,const int flags,const ulong scope,VGMemo
    if(h==INVALID_HANDLE) return false;
    const bool ok=FileSize(h)==sizeof(seal) && FileReadStruct(h,seal)==sizeof(seal);
    FileClose(h);
-   return ok && seal.schema==9 && seal.scope==scope && seal.generation>0 && seal.length>0 && seal.length<=1048576;
+   return ok && (seal.schema==9 || seal.schema==10) && seal.scope==scope && seal.generation>0 && seal.length>0 && seal.length<=1048576;
   }
 
 bool VGReadMemoryEnvelope(const string path,const int flags,const VGMemorySeal &seal,
@@ -109,7 +201,7 @@ bool VGReadMemoryEnvelope(const string path,const int flags,const VGMemorySeal &
    VGMemoryHeader header; ZeroMemory(header);
    VGBasketRecord stored; ZeroMemory(stored);
    const ulong size=FileSize(h);
-   bool ok=FileReadStruct(h,header)==sizeof(header) && header.schema==9 && header.scope==seal.scope &&
+   bool ok=FileReadStruct(h,header)==sizeof(header) && header.schema==seal.schema && (header.schema==9 || header.schema==10) && header.scope==seal.scope &&
            header.generation==seal.generation && FileReadStruct(h,stored)==sizeof(stored);
    FileClose(h);
    ulong digest=0;
@@ -118,13 +210,19 @@ bool VGReadMemoryEnvelope(const string path,const int flags,const VGMemorySeal &
    // A damaged memory section must not erase separately verified basket protection.
    basket_valid=true; record=stored;
    if(header.count<0 || header.count>VG_MEMORY_CAPACITY || size!=seal.length ||
-      size!=sizeof(header)+sizeof(stored)+sizeof(proof)+(ulong)header.count*sizeof(VGStructuralCorridor) ||
+      size!=sizeof(header)+sizeof(stored)+(header.schema==9 ? sizeof(VGCloseEvidenceV9) : sizeof(proof))+(ulong)header.count*sizeof(VGStructuralCorridor) ||
       !VGMemoryDigest(path,flags,0,size,digest) || digest!=seal.digest) return false;
    const int read_handle=FileOpen(path,FILE_BIN|FILE_READ|flags);
    if(read_handle==INVALID_HANDLE) return false;
    ZeroMemory(memory); ZeroMemory(proof);
    memory.count=header.count; memory.last_identity=header.last_identity; memory.last_handoff=header.last_handoff;
-   ok=FileSeek(read_handle,sizeof(header)+sizeof(stored),SEEK_SET) && FileReadStruct(read_handle,proof)==sizeof(proof);
+   ok=FileSeek(read_handle,sizeof(header)+sizeof(stored),SEEK_SET);
+   if(ok && header.schema==9)
+     {
+      ok=FileReadStruct(read_handle,proof.core)==sizeof(VGCloseEvidenceV9);
+      proof.legacy_unlinked=proof.core.origin!=0;
+     }
+   else if(ok) ok=FileReadStruct(read_handle,proof)==sizeof(proof);
    for(int i=0;ok && i<memory.count;i++) ok=FileReadStruct(read_handle,memory.records[i])==sizeof(VGStructuralCorridor);
    FileClose(read_handle);
    return ok && VGValidateMemoryPayload(record,memory,proof);
@@ -141,7 +239,7 @@ bool VGLoadMemoryState(const string path,const int flags,const ulong scope,long 
      {
       VGMemorySeal next,old;
       if(!VGReadMemorySeal(prepared,flags,scope,next)) return false;
-      if(FileIsExist(seal_path,flags) && (!VGReadMemorySeal(seal_path,flags,scope,old) || next.generation!=old.generation+1)) return false;
+      if(FileIsExist(seal_path,flags) && (!VGReadMemorySeal(seal_path,flags,scope,old) || (next.generation!=old.generation+1 || next.schema<old.schema))) return false;
       if(!FileIsExist(seal_path,flags) && next.generation!=1) return false;
       const bool pending_file=FileIsExist(tmp,flags);
       if(!VGReadMemoryEnvelope(pending_file ? tmp : path,flags,next,record,memory,proof,basket_valid)) return false;
@@ -171,7 +269,7 @@ bool VGPrepareMemoryState(const string path,const int flags,const ulong scope,co
      }
    if(generation==0 && FileIsExist(seal_path,flags)) return false;
    VGMemoryHeader header; ZeroMemory(header);
-   header.schema=9; header.scope=scope; header.generation=generation+1; header.count=memory.count;
+   header.schema=10; header.scope=scope; header.generation=generation+1; header.count=memory.count;
    header.last_identity=memory.last_identity; header.last_handoff=memory.last_handoff;
    const int h=FileOpen(tmp,FILE_BIN|FILE_WRITE|flags);
    if(h==INVALID_HANDLE) return false;
@@ -179,7 +277,7 @@ bool VGPrepareMemoryState(const string path,const int flags,const ulong scope,co
            FileWriteStruct(h,proof)==sizeof(proof);
    for(int i=0;ok && i<memory.count;i++) ok=FileWriteStruct(h,memory.records[i])==sizeof(VGStructuralCorridor);
    FileFlush(h); FileClose(h);
-   VGMemorySeal seal; ZeroMemory(seal); seal.schema=9; seal.scope=scope; seal.generation=header.generation;
+   VGMemorySeal seal; ZeroMemory(seal); seal.schema=10; seal.scope=scope; seal.generation=header.generation;
    seal.length=sizeof(header)+sizeof(record)+sizeof(proof)+(ulong)memory.count*sizeof(VGStructuralCorridor);
    if(!ok || !VGMemoryDigest(tmp,flags,0,seal.length,seal.digest) ||
       !VGMemoryDigest(tmp,flags,sizeof(header),sizeof(record),seal.basket_digest)) return false;
@@ -189,7 +287,7 @@ bool VGPrepareMemoryState(const string path,const int flags,const ulong scope,co
    if(marker==INVALID_HANDLE) return false;
    ok=FileWriteStruct(marker,seal)==sizeof(seal); FileFlush(marker); FileClose(marker);
    VGMemorySeal checked;
-   if(!ok || !VGReadMemorySeal(prepared,flags,scope,checked) || checked.generation!=seal.generation ||
+   if(!ok || !VGReadMemorySeal(prepared,flags,scope,checked) || checked.schema!=seal.schema || checked.generation!=seal.generation ||
       checked.digest!=seal.digest || checked.basket_digest!=seal.basket_digest || checked.length!=seal.length) return false;
    return true;
   }

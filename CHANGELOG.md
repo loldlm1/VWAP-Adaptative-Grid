@@ -16,6 +16,8 @@
 
 - A03 (#62–#67): provisional structural memory, qualified durable close/rearm handoff, schema-9 envelope retaining schema-8 payload, frozen-regime additions with valid opposite Macro, additive research lifecycle diagnostics and Info rows. Preserve 14 inputs, risk/selector/protection contract; native compilation, failure/restart, visual/parity and independent gates pending.
 
+- A03-QA2: preserve exact owned request/response evidence across confirmed structural and nonstructural partial closes; checked schema-10 envelope with schema-9 reader/migration, no guessed attribution or receipt eviction, additive diagnostics and independent small-domain planner reference vectors. Unchanged selector, 14 inputs and risk rules. Native compile, operational regression and independent review remain pending.
+
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 
 - #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).

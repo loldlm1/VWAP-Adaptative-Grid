@@ -15,6 +15,30 @@ def export(rows):
 
 
 class ResearchTests(unittest.TestCase):
+    def test_closure_attribution_diagnostic_is_bounded_and_typed(self):
+        rows = [(0,'RUN','schema=5'),
+                (1,'CLOSURE_ATTRIBUTION','cause=VG_STRUCTURAL_UNKNOWN;detail=EXPERT_CLOSE_LINK_UNAVAILABLE;receipts=1'),
+                (1,'CLOSURE_ATTRIBUTION','cause=VG_STRUCTURAL_OTHER;detail=VERIFIED_NONSTRUCTURAL;receipts=1'),
+                (0,'RUN_END','complete=1;rows=4')]
+        result = analyze(export(rows))
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['closure_attribution']['unresolved_events'], 1)
+        self.assertEqual(result['closure_attribution']['unresolved_baskets'], 0)
+        self.assertEqual(result['closure_attribution']['details']['VERIFIED_NONSTRUCTURAL'], 1)
+        rows[2] = (1,'CLOSURE_ATTRIBUTION','cause=VG_STRUCTURAL_OTHER;detail=VERIFIED_NONSTRUCTURAL;receipts=129')
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
+    def test_closure_attribution_diagnostic_does_not_certify_operational_success(self):
+        rows = [(0,'RUN','schema=5'),
+                (1,'CLOSURE_ATTRIBUTION','cause=VG_STRUCTURAL_UNKNOWN;detail=DEAL_SL_UNAVAILABLE;receipts=0'),
+                (0,'RUN_END','complete=1;rows=3')]
+        result = analyze(export(rows))
+        self.assertTrue(result['integrity_ok'])
+        self.assertEqual(result['closure_attribution']['unresolved_baskets'], 1)
+        self.assertFalse(result['economic_qualified'])
+        rows[1] = (1,'CLOSURE_ATTRIBUTION','cause=VG_STRUCTURAL_SL;detail=DEAL_SL_UNAVAILABLE;receipts=0')
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
     def test_closed_ledger(self):
         report = analyze(export([(0,'RUN','schema=5'), (1,'DEAL','profit=10;commission=-1;fee=0;swap=-0.5'),
                                  (1,'BASKET_CLOSED','net=8.5'), (0,'RUN_END','complete=1;rows=4')]))

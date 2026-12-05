@@ -714,6 +714,42 @@ public:
    virtual bool Filling() { return true; }
   };
 
+// Independent rational-reference expectations, compared at the public
+// plan builder/evaluator/search seams with the same synthetic market inputs.
+bool OracleMetricsMatch(const VGPlanResult &actual,const int paths,const double loss,const double margin,
+                        const double peak,const double nsc,const double nrd,const double rbr,const double ase,const double next)
+  {
+   return actual.status==VG_PLAN_FEASIBLE && actual.complete && actual.geometry_metrics_complete &&
+          actual.expected==paths && actual.visited==paths && actual.valued==paths &&
+          MathAbs(actual.loss-loss)<1e-8 && MathAbs(actual.margin-margin)<1e-8 &&
+          MathAbs(actual.peak_lots-peak)<1e-8 && MathAbs(actual.nsc-nsc)<1e-8 &&
+          MathAbs(actual.nrd-nrd)<1e-8 && MathAbs(actual.rbr-rbr)<1e-8 && MathAbs(actual.next_volume-next)<1e-8 &&
+          (ase==EMPTY_VALUE ? actual.ase==EMPTY_VALUE : VGValidNumber(actual.ase) && MathAbs(actual.ase-ase)<1e-8);
+  }
+
+bool OracleMaskMatches(CVGPlanningMarket &market,const VGPlanningContext &context,const VGExtendedLadder &ladder,
+                       const VGEntrySignal &signal,const VGConfig &config,const double budget,
+                       const VGPlanResult &frontier[],const int mask,const int status,const bool expected_frontier,
+                       const int paths,const double loss,const double margin,const double peak,const double nsc,
+                       const double nrd,const double rbr,const double ase,const double next)
+  {
+   int found=-1;
+   for(int i=0;i<ArraySize(frontier);i++) if(VGPlanMask(frontier[i].plan)==mask)
+     { if(found>=0) return false; found=i; }
+   if((found>=0)!=expected_frontier) return false;
+   VGPlan plan;
+   const bool built=VGBuildExtendedPlan(ladder,signal,config,mask,plan);
+   if(status==0) return !built;
+   if(!built || VGPlanMask(plan)!=mask) return false;
+   VGPlanResult actual;
+   const bool feasible=VGEvaluatePlan(market,context,plan,1,budget,true,actual);
+   if(status==2) return !feasible && (actual.status==VG_PLAN_BUDGET || actual.status==VG_PLAN_CONSTRAINT);
+   return feasible && OracleMetricsMatch(actual,paths,loss,margin,peak,nsc,nrd,rbr,ase,next) &&
+          (found<0 || OracleMetricsMatch(frontier[found],paths,loss,margin,peak,nsc,nrd,rbr,ase,next));
+  }
+
+#include "PlannerOracleVectors.mqh"
+
 void PlanningScenarios()
   {
    CVGTestPlanningMarket market;
@@ -1095,7 +1131,7 @@ void StructuralStoreScenarios()
    Check(VGSaveMemoryState(path,0,scope,generation,flat,memory,proof) && generation==1 &&
          VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) && basket_valid &&
          read_generation==1 && restored.count==1 && VGMemoryBlocked(restored,VG_BUY,100),
-         "Schema 9 state round trip restores frozen corridor and generation");
+         "Current memory state round trip restores frozen corridor and generation");
    Check(!VGLoadMemoryState(path,0,scope+1,read_generation,loaded,restored,read_proof,basket_valid),
          "Memory ownership mismatch cannot restore admission state");
    VGMemoryRearm(memory,110,110,1001);
@@ -1157,6 +1193,151 @@ void StructuralClosureScenarios()
    facts.reason=DEAL_REASON_EXPERT;
    Check(VGStopAttribution(facts,110.352,0.001,true)==VG_STRUCTURAL_UNKNOWN,
          "An expert close requires separate linked intent; matching stop alone cannot disarm");
+  }
+
+// Valid synthetic closing basket; the actual production reconciliation seam
+// receives terminal/volume facts, not synthetic broker order comments.
+void CloseReceiptFixture(VGBasketRecord &record,VGCloseEvidence &proof)
+  {
+   VGInitFlatRecord(record); ZeroMemory(proof);
+   record.identity=77; record.phase=VG_CLOSING; record.planning_policy=ADAPTIVE_17;
+   record.requested_policy=ADAPTIVE_17; record.exit_policy=ADAPTIVE; record.profile=0;
+   record.regime_filter=true; record.reservation_known=true; record.initial_risk_known=true;
+   record.initial_cost_known=true; record.initial_cost_quality=VG_COST_KNOWN;
+   record.reserved_risk=10; record.initial_risk=10; record.risk_budget=20; record.loss_cap=20;
+   record.initiation_equity=1000; record.risk_percent=2; record.base_lot=0.01;
+   record.recovery_offset=2; record.trailing_offset=1; record.structural_max=1;
+   record.geometry_entry_cap=1; record.geometry_invalidation_offset=1; record.geometry_metrics_known=true;
+   record.geometry_rbr=0.1; record.geometry_nrd=0.2; record.geometry_nsc=0;
+   record.geometry_peak_lots=0.01; record.geometry_ase=EMPTY_VALUE;
+   record.entry_deviation=2; record.planning_sigma=5;
+   record.plan.direction=VG_BUY; record.plan.start=1; record.plan.depth=1;
+   record.plan.selected_mask=1; record.plan.invalidation_index=0; record.plan.ladder.count=3;
+   record.extended.count=3; record.extended.classified=true; record.extended.tick_size=1;
+   record.extended.vwap=100; record.extended.sigma=5;
+   for(int j=0;j<VG_EXTENDED_SLOTS;j++) record.extended.slot_index[j]=-1;
+   for(int j=0;j<3;j++)
+     {
+      double price=90+10*j;
+      record.plan.ladder.prices[j]=price; record.extended.prices[j]=price;
+      record.extended.slot_index[j]=j; record.extended.alias_mask[j]=1<<j;
+      record.extended.depth[j]=VG_NEAR;
+      record.extended.buy_zone[j]=VGExtendedZone(VG_BUY,price,100,90,110);
+      record.extended.sell_zone[j]=VGExtendedZone(VG_SELL,price,100,90,110);
+     }
+   record.member_count=1; record.ids[0]=42; record.volumes[0]=0.01; record.levels[0]=1;
+   record.filled_mask=1; record.executed=1; record.deepest=1; record.reached=1;
+   record.close_ticket=101; record.close_identifier=42; record.close_order=201;
+   record.close_volume=0.02; record.close_time=1; record.close_tag=1000;
+   record.close_retcode=TRADE_RETCODE_DONE_PARTIAL;
+   proof.core.origin=77; proof.core.other_ms=900; proof.core.pending_tag=1000;
+   proof.core.pending_member=42; proof.core.pending_cause=VG_STRUCTURAL_OTHER;
+   proof.pending_response_deal=301;
+  }
+
+// Write the historical schema-9 layout, not the current writer's new layout.
+bool WriteV9CloseFixture(const string path,const ulong scope,const VGBasketRecord &record,const VGCloseEvidenceV9 &old)
+  {
+   VGMemoryHeader header; ZeroMemory(header); header.schema=9; header.scope=scope;
+   header.generation=1; header.last_identity=record.identity;
+   const int handle=FileOpen(path,FILE_BIN|FILE_WRITE);
+   if(handle==INVALID_HANDLE) return false;
+   bool ok=FileWriteStruct(handle,header)==sizeof(header) && FileWriteStruct(handle,record)==sizeof(record) &&
+           FileWriteStruct(handle,old)==sizeof(old);
+   FileFlush(handle); FileClose(handle);
+   VGMemorySeal seal; ZeroMemory(seal); seal.schema=9; seal.scope=scope; seal.generation=1;
+   seal.length=sizeof(header)+sizeof(record)+sizeof(old);
+   if(!ok || !VGMemoryDigest(path,0,0,seal.length,seal.digest) ||
+      !VGMemoryDigest(path,0,sizeof(header),sizeof(record),seal.basket_digest)) return false;
+   const int marker=FileOpen(path+".seal",FILE_BIN|FILE_WRITE);
+   if(marker==INVALID_HANDLE) return false;
+   ok=FileWriteStruct(marker,seal)==sizeof(seal); FileFlush(marker); FileClose(marker);
+   return ok;
+  }
+
+void CloseReceiptScenarios()
+  {
+   VGBasketRecord record; VGCloseEvidence proof; CloseReceiptFixture(record,proof);
+   Check(VGValidateBasketRecord(record) && VGValidateCloseEvidence(record,proof),"Valid closing fixture has owned pending monetary intent");
+   Check(!VGFinishCloseReconciliation(record,proof,0.01,false) && record.close_ticket==101 && proof.receipt_count==0,
+         "Unresolved close retains request and cannot manufacture receipt");
+   const bool resolved=VGCloseResolved(true,true,0.02,0.01,0.01,true,TRADE_RETCODE_DONE_PARTIAL);
+   Check(resolved && VGFinishCloseReconciliation(record,proof,0.01,resolved) && record.close_ticket==0 &&
+         proof.receipt_count==1 && proof.core.pending_tag==0 && VGValidateCloseEvidence(record,proof),
+         "Resolved partial monetary close retains exact provenance before clearing the pending request");
+   VGClosureDeal facts; ZeroMemory(facts); facts.reason=DEAL_REASON_EXPERT; facts.type=DEAL_TYPE_SELL;
+   facts.order=201; facts.time_ms=1001;
+   Check(VGDisarmDecision(true,true,-9.0,VGReceiptAttribution(proof,42,301,facts,VG_BUY))==VG_DISARM_SKIP &&
+         VGReceiptAttribution(proof,42,302,facts,VG_BUY)==VG_STRUCTURAL_OTHER,
+         "Owned response order links all matching partial exit deals without historical comment");
+   Check(VGReceiptAttribution(proof,43,301,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN &&
+         VGReceiptAttribution(proof,42,301,facts,VG_SELL)==VG_STRUCTURAL_UNKNOWN,
+         "Wrong member or side cannot borrow a close receipt");
+   facts.order=999;
+   Check(VGReceiptAttribution(proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN &&
+         VGReceiptAttribution(proof,42,303,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN,
+         "Conflicting or unrelated order remains unresolved");
+   facts.order=0;
+   Check(VGReceiptAttribution(proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_OTHER &&
+         VGReceiptAttribution(proof,42,302,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN,
+         "Direct response deal can link without order but cannot claim other deals");
+   facts.order=201; facts.time_ms=999;
+   Check(VGReceiptAttribution(proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN,"Exit before durable intent cannot be attributed");
+   Check(!VGFinishCloseReconciliation(record,proof,0.01,true) && proof.receipt_count==1,"Retired request cannot duplicate its receipt");
+   // A later verified structural close must not relabel the earlier monetary partial.
+   proof.core.trigger_ms=2000; proof.core.trigger_quote=90;
+   record.close_ticket=102; record.close_identifier=42; record.close_order=202;
+   record.close_volume=0.01; record.close_time=2; record.close_tag=2000; record.close_retcode=TRADE_RETCODE_DONE;
+   proof.core.pending_tag=2000; proof.core.pending_member=42; proof.core.pending_cause=VG_STRUCTURAL_INTENT;
+   proof.pending_response_deal=303; record.volumes[0]=0;
+   Check(VGFinishCloseReconciliation(record,proof,0.0,true) && proof.receipt_count==2 && VGValidateCloseEvidence(record,proof),
+         "Mixed partial monetary and hard close provenance survives separately");
+   facts.order=202; facts.time_ms=2001;
+   Check(VGDisarmDecision(true,true,-10.0,VGReceiptAttribution(proof,42,303,facts,VG_BUY))==VG_DISARM_REQUIRED,
+         "Verified hard close receipt authorizes structural disarm only after flat negative ledger");
+   facts.order=201; facts.time_ms=1001;
+   Check(VGReceiptAttribution(proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_OTHER,
+         "Later hard trigger cannot relabel a prior nonstructural request");
+   const string path=StringFormat("VG_QA2_test_%I64d_%I64u.bin",ChartID(),GetTickCount64());
+   VGStructuralMemory memory,restored; ZeroMemory(memory); ZeroMemory(restored); memory.last_identity=77;
+   VGBasketRecord loaded; VGCloseEvidence read_proof; long generation=0; bool known=false;
+   Check(VGSaveMemoryState(path,0,12345,generation,record,memory,proof) &&
+         VGLoadMemoryState(path,0,12345,generation,loaded,restored,read_proof,known) && known &&
+         read_proof.receipt_count==2 && VGReceiptAttribution(read_proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_OTHER,
+         "Real file round trip preserves distinct close evidence after pending slots clear");
+   FileDelete(path,0); FileDelete(path+".seal",0); FileDelete(path+".tmp",0); FileDelete(path+".seal.tmp",0);
+   CloseReceiptFixture(record,proof);
+   Check(WriteV9CloseFixture(path,12345,record,proof.core) &&
+         VGLoadMemoryState(path,0,12345,generation,loaded,restored,read_proof,known) && known && generation==1 &&
+         loaded.close_ticket==101 && read_proof.core.pending_tag==1000 && read_proof.receipt_count==0 && read_proof.legacy_unlinked,
+         "Historical schema-9 pending state restores without invented response deal");
+   Check(VGFinishCloseReconciliation(loaded,read_proof,0.01,true) &&
+         VGSaveMemoryState(path,0,12345,generation,loaded,restored,read_proof) && generation==2 &&
+         VGLoadMemoryState(path,0,12345,generation,loaded,restored,read_proof,known) && known &&
+         read_proof.receipt_count==1 && VGReceiptAttribution(read_proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_OTHER,
+         "Migration commits schema 10 with old pending order provenance intact");
+   FileDelete(path,0); FileDelete(path+".seal",0); FileDelete(path+".tmp",0); FileDelete(path+".seal.tmp",0);
+   CloseReceiptFixture(record,proof);
+   Check(VGFinishCloseReconciliation(record,proof,0.02,true) && proof.receipt_count==0,
+         "Terminal no-fill close does not create an execution receipt");
+   CloseReceiptFixture(record,proof); record.close_order=0; proof.pending_response_deal=0;
+   Check(VGFinishCloseReconciliation(record,proof,0.01,true) &&
+         VGReceiptAttribution(proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN &&
+         VGReceiptAttribution(proof,42,301,facts,VG_BUY,999)==VG_STRUCTURAL_UNKNOWN &&
+         VGReceiptAttribution(proof,42,301,facts,VG_BUY,1000)==VG_STRUCTURAL_OTHER,
+         "Missing response IDs require an exact unique verified historical request tag");
+   CloseReceiptFixture(record,proof);
+   proof.receipt_count=VG_CLOSE_RECEIPT_CAPACITY;
+   for(int j=0;j<VG_CLOSE_RECEIPT_CAPACITY;j++)
+     {
+      proof.receipts[j].member=42; proof.receipts[j].order=(ulong)(1000+j);
+      proof.receipts[j].response_deal=(ulong)(2000+j); proof.receipts[j].tag=3000+j;
+      proof.receipts[j].cause=VG_STRUCTURAL_OTHER;
+     }
+   Check(VGFinishCloseReconciliation(record,proof,0.01,true) && proof.receipt_overflow && record.close_ticket==0 &&
+         proof.receipt_count==VG_CLOSE_RECEIPT_CAPACITY && VGValidateCloseEvidence(record,proof) &&
+         VGReceiptAttribution(proof,42,301,facts,VG_BUY)==VG_STRUCTURAL_UNKNOWN,
+         "Receipt capacity preserves prior evidence and fails closed without retaining a resolved close request");
   }
 
 void AdaptiveAdditionGateScenarios()
@@ -1326,8 +1507,10 @@ int VGRunFoundationTests()
    StructuralMemoryScenarios();
    StructuralStoreScenarios();
    StructuralClosureScenarios();
+   CloseReceiptScenarios();
    AdaptiveAdditionGateScenarios();
    ExtendedPlanningScenarios();
+   PlannerOracleScenarios();
    ExtendedExitScenarios();
    CostEvidenceScenarios();
    AdaptiveCostScenarios();

@@ -109,6 +109,9 @@ def analyze(stream):
     seen_origins = set()
     restore_count = None
     memory = dict(created=0, restored=0, rearmed=0, blocked_raw_crosses=0, active=0)
+    attribution_details = Counter()
+    attribution_latest = {}
+    attribution_unknown = 0
     censored = set()
     errors = []
     schema, end, rows = None, False, 0
@@ -207,6 +210,25 @@ def analyze(stream):
                         not (record[3] <= price < record[4] if direction == 1 else record[4] < price <= record[3])):
                         raise ValueError('Invalid blocked structural crossing')
                     memory['blocked_raw_crosses'] += 1
+                elif event == 'CLOSURE_ATTRIBUTION':
+                    cause, detail = fields['cause'], fields['detail']
+                    allowed = {
+                        'VG_STRUCTURAL_OTHER': {'VERIFIED_NONSTRUCTURAL', 'NOT_NEGATIVE_OR_LEGACY'},
+                        'VG_STRUCTURAL_SL': {'VERIFIED_HARD_SL'},
+                        'VG_STRUCTURAL_INTENT': {'VERIFIED_HARD_CLOSE_RECEIPT', 'LEGACY_LINKED_HARD_CLOSE', 'LEGACY_RECOVERED_HARD_CLOSE'},
+                        'VG_STRUCTURAL_UNKNOWN': {'NO_EXIT_EVIDENCE', 'INVALID_CLOSE_EVIDENCE', 'RECEIPT_CAPACITY_OR_CONFLICT',
+                                                  'POSITION_HISTORY_UNAVAILABLE', 'DEAL_TYPE_UNAVAILABLE', 'DEAL_ENTRY_UNAVAILABLE',
+                                                  'DEAL_ENTRY_UNSUPPORTED', 'DEAL_MEMBER_UNVERIFIED', 'DEAL_SYMBOL_UNVERIFIED',
+                                                  'DEAL_VOLUME_UNAVAILABLE', 'DEAL_REASON_UNAVAILABLE', 'DEAL_TIME_UNAVAILABLE',
+                                                  'DEAL_SL_UNAVAILABLE', 'DEAL_SIDE_UNVERIFIED', 'STOP_EVIDENCE_UNAVAILABLE',
+                                                  'EXPERT_CLOSE_LINK_UNAVAILABLE', 'LEGACY_EXPERT_LINK_UNAVAILABLE', 'EXIT_REASON_UNCLASSIFIED'},
+                    }
+                    if (schema != '5' or basket <= 0 or detail not in allowed.get(cause, ()) or
+                        not 0 <= int(fields['receipts']) <= 128):
+                        raise ValueError('Invalid closure attribution diagnostic')
+                    attribution_details[detail] += 1
+                    attribution_latest[basket] = cause
+                    attribution_unknown += int(cause == 'VG_STRUCTURAL_UNKNOWN')
                 elif event == 'ADDITION_SIGNAL' and fields.get('policy') == 'ADAPTIVE_17':
                     if (fields['macro_relation'] not in ('VG_MACRO_ALIGNED','VG_MACRO_OPPOSITE') or
                         fields['regime'] != 'NORMAL' or fields['regime_allowed'] != '1' or fields['market_ready'] != '1'):
@@ -306,6 +328,8 @@ def analyze(stream):
     return {'schema':schema, 'rows':rows, 'integrity_ok':not errors, 'errors':errors,
             'closed_baskets':len(closed), 'censored_baskets':len(censored),
             'closed_plan_metrics':plan_metrics, 'structural_memory':memory,
+            'closure_attribution':{'details':dict(attribution_details), 'unresolved_events':attribution_unknown,
+                                   'unresolved_baskets':sum(c == 'VG_STRUCTURAL_UNKNOWN' for c in attribution_latest.values())},
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
             'events':dict(counts), 'incomplete_searches':incomplete_searches,
             'equity_drawdown':None, 'economic_qualified':False}
