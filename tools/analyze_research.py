@@ -83,6 +83,19 @@ def close_plan_metrics(fields, selection):
     return 'unknown', 0, 0
 
 
+def corridor(fields):
+    origin, direction, closed_ms = (int(fields[k]) for k in ('origin','direction','closed_ms'))
+    entry, invalidation, rearm = (number(fields[k]) for k in ('entry','invalidation','rearm'))
+    cause = fields['cause']
+    if (origin <= 0 or closed_ms <= 0 or min(entry, invalidation, rearm) <= 0 or
+        cause not in ('VG_STRUCTURAL_SL','VG_STRUCTURAL_INTENT') or
+        not ((direction == 1 and invalidation < entry < rearm) or
+             (direction == -1 and rearm < entry < invalidation))):
+        raise ValueError('Invalid structural corridor')
+    return origin, direction, entry, invalidation, rearm, closed_ms, cause
+
+
+
 def analyze(stream):
     reader = csv.DictReader(stream, strict=True)
     counts = Counter()
@@ -92,6 +105,10 @@ def analyze(stream):
     closed = {}
     selected = {}
     plan_metrics = dict(explicit=0, derived=0, unknown=0, selected_entries=0, filled_entries=0)
+    active_corridors = {}
+    seen_origins = set()
+    restore_count = None
+    memory = dict(created=0, restored=0, rearmed=0, blocked_raw_crosses=0, active=0)
     censored = set()
     errors = []
     schema, end, rows = None, False, 0
@@ -134,6 +151,10 @@ def analyze(stream):
                 if snapshot and event != 'LADDER_LEVEL':
                     finish_snapshot()
                     snapshot = None
+                if restore_count is not None and event != 'CORRIDOR_RESTORED':
+                    if len(active_corridors) != restore_count:
+                        issue('Incomplete structural memory restore')
+                    restore_count = None
                 counts[event] += 1
                 if event == 'RUN':
                     schema = fields.get('schema')
@@ -145,6 +166,51 @@ def analyze(stream):
                         issue('Invalid RUN_END')
                 elif event == 'COST_MODEL' and schema == '5':
                     validate_cost_model(fields)
+                elif event in ('CORRIDOR_CREATED','CORRIDOR_RESTORED','CORRIDOR_REARMED'):
+                    record = corridor(fields)
+                    origin, direction, entry, invalidation, rearm, closed_ms, cause = record
+                    count = int(fields['count'])
+                    if origin != basket or not 0 <= count <= 1024:
+                        raise ValueError('Invalid structural memory identity/count')
+                    if event == 'CORRIDOR_REARMED':
+                        bid, ask = number(fields['bid']), number(fields['ask'])
+                        if (active_corridors.get(origin) != record or fields['source'] != 'EXECUTABLE_TICK' or
+                            not 0 < bid <= ask or int(fields['observed_ms']) <= closed_ms or
+                            not (bid >= rearm if direction == 1 else ask <= rearm) or
+                            count != len(active_corridors)-1):
+                            raise ValueError('Invalid structural rearm')
+                        del active_corridors[origin]
+                        memory['rearmed'] += 1
+                    else:
+                        restored = event == 'CORRIDOR_RESTORED'
+                        if (origin in seen_origins or len(active_corridors) >= 1024 or
+                            fields['source'] != ('STATE_RESTORE' if restored else 'RECONCILED_CLOSE') or
+                            int(fields['observed_ms']) != 0 or fields['bid'] != 'NA' or fields['ask'] != 'NA'):
+                            raise ValueError('Invalid or repeated structural origin')
+                        if restored:
+                            if restore_count is None:
+                                restore_count = count
+                            if count != restore_count or count <= len(active_corridors):
+                                raise ValueError('Invalid restore count')
+                        elif count != len(active_corridors)+1:
+                            raise ValueError('Invalid creation count')
+                        active_corridors[origin] = record
+                        seen_origins.add(origin)
+                        memory['restored' if restored else 'created'] += 1
+                elif event == 'CORRIDOR_BLOCKED':
+                    origin, direction, index, mask, count = (int(fields[k]) for k in ('origin','direction','index','mask','count'))
+                    record = active_corridors.get(origin)
+                    price = number(fields['pivot'])
+                    if (not record or record[1] != direction or not 0 <= index < 17 or
+                        not 0 < mask < 1<<17 or not mask & (1<<index) or count != len(active_corridors) or
+                        fields['source'] != 'RAW_CROSS' or
+                        not (record[3] <= price < record[4] if direction == 1 else record[4] < price <= record[3])):
+                        raise ValueError('Invalid blocked structural crossing')
+                    memory['blocked_raw_crosses'] += 1
+                elif event == 'ADDITION_SIGNAL' and fields.get('policy') == 'ADAPTIVE_17':
+                    if (fields['macro_relation'] not in ('VG_MACRO_ALIGNED','VG_MACRO_OPPOSITE') or
+                        fields['regime'] != 'NORMAL' or fields['regime_allowed'] != '1' or fields['market_ready'] != '1'):
+                        raise ValueError('Invalid adaptive addition signal')
                 elif event == 'ADAPTIVE17_SEARCH':
                     finish_search()
                     expected, evaluated, pruned, unvisited, feasible, frontier = (int(fields[k]) for k in ('expected','evaluated','pruned','unvisited','feasible','frontier'))
@@ -227,6 +293,9 @@ def analyze(stream):
         issue(f'CSV parse failure: {exc}')
     finish_search()
     finish_snapshot()
+    if restore_count is not None and len(active_corridors) != restore_count:
+        issue('Incomplete structural memory restore')
+    memory['active'] = len(active_corridors)
     if counts['RUN'] != 1 or counts['RUN_END'] != 1 or not end:
         issue('Missing or repeated RUN/RUN_END')
     for basket, net in closed.items():
@@ -236,7 +305,7 @@ def analyze(stream):
         issue('Closed and censored identities overlap')
     return {'schema':schema, 'rows':rows, 'integrity_ok':not errors, 'errors':errors,
             'closed_baskets':len(closed), 'censored_baskets':len(censored),
-            'closed_plan_metrics':plan_metrics,
+            'closed_plan_metrics':plan_metrics, 'structural_memory':memory,
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
             'events':dict(counts), 'incomplete_searches':incomplete_searches,
             'equity_drawdown':None, 'economic_qualified':False}

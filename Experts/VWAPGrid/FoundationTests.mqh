@@ -11,6 +11,8 @@
 #include "Profiles.mqh"
 #include "ExtendedGeometry.mqh"
 #include "ExtendedPlanning.mqh"
+#include "DurableMemory.mqh"
+#include "StructuralClosure.mqh"
 
 // --- Shared assertions and fixtures ---
 int g_failures=0;
@@ -1024,6 +1026,151 @@ void ExtendedGeometryScenarios()
          "Collapsed executable slots retain aliases without synthetic levels");
   }
 
+void StructuralMemoryScenarios()
+  {
+   VGPlan plan; ZeroMemory(plan);
+   plan.ladder.count=5; plan.ladder.period=100; plan.ladder.source=50;
+   for(int i=0;i<5;i++) plan.ladder.prices[i]=80.0+10.0*i;
+   plan.direction=VG_BUY; plan.start=2; plan.depth=1; plan.selected_mask=1; plan.invalidation_index=0;
+   VGStructuralCorridor buy,sell; VGStructuralMemory memory; ZeroMemory(memory);
+   Check(VGMakeCorridor(plan,1,1000,VG_STRUCTURAL_SL,buy) && buy.entry==100.0 &&
+         buy.invalidation==80.0 && buy.rearm==110.0 && VGMemoryAdd(memory,buy),
+         "Structural loss uses original full ladder including unselected favorable neighbor");
+   Check(VGCorridorContains(buy,VG_BUY,80.0) && VGCorridorContains(buy,VG_BUY,105.0) &&
+         !VGCorridorContains(buy,VG_BUY,110.0) && !VGCorridorContains(buy,VG_SELL,100.0) &&
+         !VGCorridorContains(buy,VG_BUY,79.0),"BUY corridor inclusive invalidation, exclusive recovery and directional");
+   plan.direction=VG_SELL; plan.invalidation_index=4;
+   Check(VGMakeCorridor(plan,2,1000,VG_STRUCTURAL_INTENT,sell) && sell.rearm==90.0 &&
+         VGCorridorContains(sell,VG_SELL,120.0) && VGCorridorContains(sell,VG_SELL,105.0) &&
+         !VGCorridorContains(sell,VG_SELL,90.0) && VGMemoryAdd(memory,sell),"SELL mirrored corridor and independent ownership");
+   plan.start=0;
+   VGStructuralCorridor missing;
+   Check(!VGMakeCorridor(plan,3,1000,VG_STRUCTURAL_SL,missing),"Missing frozen favorable reference never synthesized");
+   Check(VGMemoryAdd(memory,buy) && memory.count==2,"Repeated origin never duplicates a corridor");
+   VGStructuralCorridor overlap=buy; overlap.origin=3; overlap.rearm=120.0; overlap.entry=110.0;
+   Check(VGMemoryAdd(memory,overlap) && memory.count==3,"Overlapping thresholds remain independent");
+   Check(VGMemoryRearm(memory,110.0,111.0,1000)==0 && VGMemoryRearm(memory,109.0,110.0,1001)==0 &&
+         VGMemoryRearm(memory,110.0,109.0,1002)==0,"Closure tick, entry-side touch and invalid quote cannot rearm");
+   Check(VGMemoryRearm(memory,110.0,111.0,1003)==1 && memory.count==2 &&
+         VGMemoryBlocked(memory,VG_BUY,100.0) && VGMemoryBlocked(memory,VG_SELL,100.0),"One recovered BUY does not clear overlapping or SELL memory");
+   Check(VGMemoryRearm(memory,89.0,90.0,1004)==1 && memory.count==1 &&
+         !VGMemoryBlocked(memory,VG_SELL,100.0),"SELL rearms on executable Ask equality");
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=5; ladder.classified=true;
+   for(int i=0;i<5;i++) { ladder.prices[i]=80.0+10.0*i; ladder.buy_zone[i]=VG_DEEP; ladder.sell_zone[i]=VG_DEEP; }
+   VGVWAPSnapshot macro; ZeroMemory(macro); macro.valid=true; macro.value=50.0;
+   CVGExtendedSignals signals; VGEntrySignal signal;
+   ZeroMemory(memory); VGMemoryAdd(memory,buy);
+   int blocked=VGMemoryBlockedMask(memory,VG_BUY,ladder.prices,ladder.count);
+   signals.Evaluate(125,125,macro,ladder,true,signal,blocked);
+   signals.Evaluate(95,95,macro,ladder,true,signal,blocked);
+   Check(signal.direction==VG_BUY && signal.pivot==110.0,"Blocked deepest references removed before crossed eligible selection");
+   signals.Evaluate(105,105,macro,ladder,true,signal,blocked);
+   signals.Evaluate(95,95,macro,ladder,true,signal,blocked);
+   Check(signal.direction==VG_NEUTRAL,"All crossed references blocked; no uncrossed fallback");
+   VGMemoryRearm(memory,110,110,1005); signals.Reset();
+   signals.Evaluate(95,95,macro,ladder,true,signal,0);
+   Check(signal.direction==VG_NEUTRAL,"Release seeds only; no replay");
+   signals.Evaluate(105,105,macro,ladder,true,signal,0);
+   signals.Evaluate(95,95,macro,ladder,true,signal,0);
+   Check(signal.direction==VG_BUY && signal.pivot==100.0,"Subsequent independent fresh adverse cross permitted");
+   ZeroMemory(memory);
+   bool full=true;
+   for(int i=0;i<VG_MEMORY_CAPACITY;i++) { buy.origin=i+1; if(!VGMemoryAdd(memory,buy)) full=false; }
+   buy.origin=VG_MEMORY_CAPACITY+1;
+   Check(full && !VGMemoryAdd(memory,buy) && memory.count==VG_MEMORY_CAPACITY && memory.records[0].origin==1,
+         "Capacity never evicts an active record");
+  }
+
+void StructuralStoreScenarios()
+  {
+   const string path=StringFormat("VG_A03_test_%I64d_%I64u.bin",ChartID(),GetTickCount64());
+   const ulong scope=12345;
+   VGBasketRecord flat,loaded; VGInitFlatRecord(flat);
+   VGStructuralMemory memory,restored; ZeroMemory(memory); ZeroMemory(restored);
+   VGCloseEvidence proof,read_proof; ZeroMemory(proof); ZeroMemory(read_proof);
+   VGStructuralCorridor c; ZeroMemory(c); c.origin=7; c.closed_ms=1000; c.direction=VG_BUY;
+   c.cause=VG_STRUCTURAL_SL; c.entry=100; c.invalidation=90; c.rearm=110;
+   VGMemoryAdd(memory,c); memory.last_handoff=7;
+   long generation=0,read_generation=0; bool basket_valid=false;
+   Check(VGSaveMemoryState(path,0,scope,generation,flat,memory,proof) && generation==1 &&
+         VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) && basket_valid &&
+         read_generation==1 && restored.count==1 && VGMemoryBlocked(restored,VG_BUY,100),
+         "Schema 9 state round trip restores frozen corridor and generation");
+   Check(!VGLoadMemoryState(path,0,scope+1,read_generation,loaded,restored,read_proof,basket_valid),
+         "Memory ownership mismatch cannot restore admission state");
+   VGMemoryRearm(memory,110,110,1001);
+   Check(VGSaveMemoryState(path,0,scope,generation,flat,memory,proof) && generation==2 &&
+         VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) && restored.count==0 &&
+         restored.last_handoff==7 && VGMemoryAdd(restored,c) && restored.count==0,
+         "Durable rearm retains completed origin checkpoint without resurrection");
+   c.origin=8; VGMemoryAdd(memory,c); memory.last_handoff=8;
+   Check(VGPrepareMemoryState(path,0,scope,generation,flat,memory,proof) &&
+         VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         read_generation==3 && restored.count==1 && restored.records[0].origin==8,
+         "Restart finishes a complete sealed prepared generation exactly once");
+   generation=read_generation;
+   Check(VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         read_generation==3 && restored.count==1,"Repeated restore cannot repeat prepared handoff");
+   // The old marker remains independently available after an interrupted unsealed write.
+   const int incomplete=FileOpen(path+".tmp",FILE_BIN|FILE_WRITE);
+   if(incomplete!=INVALID_HANDLE) { FileWriteInteger(incomplete,9); FileClose(incomplete); }
+   Check(incomplete!=INVALID_HANDLE && !VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         basket_valid,"Unsealed write blocks admission but retains verified basket payload");
+   FileDelete(path+".tmp",0);
+   Check(FileDelete(path,0) && !VGLoadMemoryState(path,0,scope,read_generation,loaded,restored,read_proof,basket_valid) &&
+         FileIsExist(path+".seal",0),"Missing initialized primary is not a new identity");
+   FileDelete(path+".seal",0); FileDelete(path+".tmp",0); FileDelete(path+".seal.tmp",0);
+  }
+
+void StructuralClosureScenarios()
+  {
+   Check(VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_REQUIRED &&
+         VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_INTENT)==VG_DISARM_REQUIRED,
+         "Only confirmed realized loss with verified structural attribution disarms");
+   Check(VGDisarmDecision(true,true,0.0,VG_STRUCTURAL_SL)==VG_DISARM_SKIP &&
+         VGDisarmDecision(true,true,1.0,VG_STRUCTURAL_INTENT)==VG_DISARM_SKIP &&
+         VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_OTHER)==VG_DISARM_SKIP,
+         "Zero, profit, and known nonstructural loss never disarm");
+   Check(VGDisarmDecision(false,true,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_UNRESOLVED &&
+         VGDisarmDecision(true,false,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_UNRESOLVED &&
+         VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_UNKNOWN)==VG_DISARM_UNRESOLVED,
+         "Partial, unknown ledger and unresolved attribution cannot release admission");
+   Check(VGStopAttribution(90.0,90.0,0.1,true)==VG_STRUCTURAL_SL &&
+         VGStopAttribution(105.0,90.0,0.1,true)==VG_STRUCTURAL_OTHER &&
+         VGStopAttribution(90.0,90.0,0.1,false)==VG_STRUCTURAL_UNKNOWN,
+         "Only verified original hard SL qualifies, not favorable trailing or generic SL reason");
+   Check(VGStopAttribution(0.0,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN &&
+         VGStopAttribution(EMPTY_VALUE,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN,
+         "Missing SL evidence is not structural attribution");
+  }
+
+void AdaptiveAdditionGateScenarios()
+  {
+   VGVWAPSnapshot macro; ZeroMemory(macro); macro.valid=true; macro.value=100.0;
+   Check(VGMacroRelation(VG_BUY,101,102,macro)==VG_MACRO_ALIGNED &&
+         VGMacroRelation(VG_BUY,98,99,macro)==VG_MACRO_OPPOSITE &&
+         VGMacroRelation(VG_SELL,101,102,macro)==VG_MACRO_OPPOSITE &&
+         VGMacroRelation(VG_SELL,98,99,macro)==VG_MACRO_ALIGNED,
+         "Aligned and opposite Macro classified relative to frozen direction");
+   Check(VGAdaptiveAdditionPermission(VG_MACRO_ALIGNED,true) && VGAdaptiveAdditionPermission(VG_MACRO_OPPOSITE,true) &&
+         !VGAdaptiveAdditionPermission(VG_MACRO_ALIGNED,false) && !VGAdaptiveAdditionPermission(VG_MACRO_OPPOSITE,false),
+         "Only known allowed directional regime permits valid aligned or opposite Macro");
+   Check(VGMacroRelation(VG_BUY,99,101,macro)==VG_MACRO_NEUTRAL &&
+         !VGAdaptiveAdditionPermission(VG_MACRO_NEUTRAL,true) && !VGAdaptiveAdditionPermission(VG_MACRO_INVALID,true),
+         "Exact Macro equality and invalid data still pause additions");
+   macro.valid=false;
+   Check(VGMacroRelation(VG_BUY,98,99,macro)==VG_MACRO_INVALID &&
+         VGMacroRelation(VG_SELL,101,100,macro)==VG_MACRO_INVALID,
+         "Missing Macro cannot be treated as opposite alignment");
+   MqlTick tick,fresh; ZeroMemory(tick); tick.bid=98; tick.ask=99; tick.time=120; tick.time_msc=120000;
+   fresh=tick; fresh.time=121; fresh.time_msc=121000;
+   Check(VGAdditionQuoteCurrent(tick,fresh),"Unchanged executable quote within same closed M1 observation remains current");
+   fresh.time=180; fresh.time_msc=180000;
+   Check(!VGAdditionQuoteCurrent(tick,fresh),"New M1 anchor needs a new synchronized addition decision");
+   fresh=tick; fresh.ask=99.1;
+   Check(!VGAdditionQuoteCurrent(tick,fresh),"Changed executable quote cannot replay selected addition at send");
+  }
+
 void ExtendedPlanningScenarios()
   {
    double budget;
@@ -1161,6 +1308,10 @@ int VGRunFoundationTests()
   {
    ProfileResolutionScenarios();
    ExtendedGeometryScenarios();
+   StructuralMemoryScenarios();
+   StructuralStoreScenarios();
+   StructuralClosureScenarios();
+   AdaptiveAdditionGateScenarios();
    ExtendedPlanningScenarios();
    ExtendedExitScenarios();
    CostEvidenceScenarios();

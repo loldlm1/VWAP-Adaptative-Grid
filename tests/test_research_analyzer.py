@@ -139,3 +139,44 @@ class ResearchTests(unittest.TestCase):
         self.assertTrue(analyze(stream)['integrity_ok'])
         rows.pop(); stream = export(rows + [(0,'RUN_END','complete=1;rows=19')])
         self.assertFalse(analyze(stream)['integrity_ok'])
+
+    def test_corridor_lifecycle_and_executable_rearm(self):
+        a = 'origin=7;direction=1;entry=100;invalidation=90;rearm=110;closed_ms=1000;cause=VG_STRUCTURAL_SL'
+        b = 'origin=8;direction=-1;entry=100;invalidation=120;rearm=90;closed_ms=1000;cause=VG_STRUCTURAL_INTENT'
+        rows = [(0,'RUN','schema=5'),
+                (7,'CORRIDOR_CREATED',a+';count=1;observed_ms=0;bid=NA;ask=NA;source=RECONCILED_CLOSE'),
+                (8,'CORRIDOR_CREATED',b+';count=2;observed_ms=0;bid=NA;ask=NA;source=RECONCILED_CLOSE'),
+                (0,'CORRIDOR_BLOCKED','origin=7;direction=1;pivot=95;index=2;mask=4;count=2;source=RAW_CROSS'),
+                (7,'CORRIDOR_REARMED',a+';count=1;observed_ms=2000;bid=110;ask=111;source=EXECUTABLE_TICK'),
+                (0,'RUN_END','complete=1;rows=6')]
+        result = analyze(export(rows))
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['structural_memory'], {'created':1+1,'restored':0,'rearmed':1,'blocked_raw_crosses':1,'active':1})
+        for bad in (rows[4][2].replace('bid=110','bid=109'), rows[4][2].replace('observed_ms=2000','observed_ms=1000'),
+                    rows[4][2].replace('rearm=110','rearm=109')):
+            broken = rows.copy(); broken[4] = (7,'CORRIDOR_REARMED',bad)
+            self.assertFalse(analyze(export(broken))['integrity_ok'])
+        broken = rows.copy(); broken[3] = (0,'CORRIDOR_BLOCKED',rows[3][2].replace('pivot=95','pivot=110'))
+        self.assertFalse(analyze(export(broken))['integrity_ok'])
+
+    def test_corridor_restore_and_origin_never_resurrect(self):
+        a = 'origin=7;direction=-1;entry=100;invalidation=120;rearm=90;closed_ms=1000;cause=VG_STRUCTURAL_SL'
+        rows = [(0,'RUN','schema=5'),
+                (7,'CORRIDOR_RESTORED',a+';count=1;observed_ms=0;bid=NA;ask=NA;source=STATE_RESTORE'),
+                (7,'CORRIDOR_REARMED',a+';count=0;observed_ms=2000;bid=89;ask=90;source=EXECUTABLE_TICK'),
+                (0,'RUN_END','complete=1;rows=4')]
+        self.assertTrue(analyze(export(rows))['integrity_ok'])
+        rows.insert(3,(7,'CORRIDOR_CREATED',a+';count=1;observed_ms=0;bid=NA;ask=NA;source=RECONCILED_CLOSE'))
+        rows[-1]=(0,'RUN_END','complete=1;rows=5')
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
+    def test_addition_signal_regime_and_alignment_contract(self):
+        def check(detail):
+            return analyze(export([(0,'RUN','schema=5'), (7,'ADDITION_SIGNAL',detail),
+                                   (0,'RUN_END','complete=1;rows=3')]))['integrity_ok']
+        valid='quote=95;policy=ADAPTIVE_17;macro_relation=VG_MACRO_OPPOSITE;regime=NORMAL;regime_allowed=1;market_ready=1'
+        self.assertTrue(check(valid))
+        self.assertFalse(check(valid.replace('VG_MACRO_OPPOSITE','VG_MACRO_NEUTRAL')))
+        self.assertFalse(check(valid.replace('regime=NORMAL','regime=FREEZE')))
+        self.assertFalse(check(valid.replace('market_ready=1','market_ready=0')))
+        self.assertTrue(check('quote=95'))  # Historical event remains readable.

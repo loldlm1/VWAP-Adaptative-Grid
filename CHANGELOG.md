@@ -14,6 +14,8 @@
 
 - #61: additive selected-entry close metrics and backward-compatible validation/reconstruction of historical sparse geometry. Preserve historical depth-based fields, no trading changes. Focused grid/reentry/risk audit recorded in tracker; native telemetry and parity QA pending.
 
+- A03 (#62–#67): provisional structural memory, qualified durable close/rearm handoff, schema-9 envelope retaining schema-8 payload, frozen-regime additions with valid opposite Macro, additive research lifecycle diagnostics and Info rows. Preserve 14 inputs, risk/selector/protection contract; native compilation, failure/restart, visual/parity and independent gates pending.
+
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 
 - #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).

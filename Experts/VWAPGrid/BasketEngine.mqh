@@ -6,6 +6,8 @@
 #include "Planning.mqh"
 #include "MarketRegime.mqh"
 #include "ExtendedPlanning.mqh"
+#include "DurableMemory.mqh"
+#include "StructuralClosure.mqh"
 
 struct VGBasketView
   {
@@ -17,6 +19,10 @@ struct VGBasketView
    VGExtendedLadder extended;
    ENUM_TIMEFRAMES macro_tf,pivot_tf,micro_tf;
    string profile_name,add_control;
+   bool memory_ready;
+   int memory_buy,memory_sell;
+   double memory_buy_i,memory_buy_r,memory_sell_i,memory_sell_r;
+   string memory_status,memory_buy_cause,memory_sell_cause;
    VG_EXIT_POLICY exit_policy;
    double profit_lock_percent;
    VG_PLANNING_POLICY planning_policy,requested_policy;
@@ -54,6 +60,15 @@ private:
    datetime m_last_cost_model;
    string m_cost_model_source;
    VGBasketRecord m_record;
+   VGStructuralMemory m_memory;
+   VGCloseEvidence m_close_proof;
+   long m_memory_generation,m_last_memory_ms;
+   datetime m_closure_retry;
+   string m_memory_status;
+   ulong m_memory_scope;
+   bool m_memory_mask_valid;
+   int m_memory_mask_count,m_memory_buy_mask,m_memory_sell_mask;
+   double m_memory_prices[VG_EXTENDED_SLOTS];
    VGExposure m_live[VG_MAX_MEMBERS];
    int m_live_count;
    datetime m_retry,m_sl_retry,m_history_retry,m_cost_retry;
@@ -104,17 +119,13 @@ private:
 
    void ResetRecord()
      {
-      ZeroMemory(m_record);
-      m_record.schema=8;
-      m_record.profile=-1;
-      m_record.exit_policy=STRUCTURAL;
-      m_record.profit_lock_percent=50.0;
-      m_record.trail_reached=-1;
-      m_record.phase=VG_FLAT;
+      VGInitFlatRecord(m_record);
+      ZeroMemory(m_close_proof);
       m_live_count=0;
       m_deal_net=0.0;
       m_net_known=true;
       m_add_baseline=false; m_observed_add=false; m_crossed_add_mask=0;
+      m_closure_retry=0;
       m_was_frozen=false;
       m_research_exit=""; m_research_previous=false; m_research_id=0; m_shadow_seen=0;
       m_actual_risk=EMPTY_VALUE; m_remaining_risk=EMPTY_VALUE;
@@ -123,34 +134,50 @@ private:
       m_target_status=VG_TARGET_UNAVAILABLE; m_target_price=EMPTY_VALUE; m_target_count=0;
      }
 
-   bool Save()
+   bool SaveSnapshot(const VGBasketRecord &record,const VGStructuralMemory &memory,const VGCloseEvidence &proof)
      {
+      if(!m_io_ok) return false;
       if(m_tester) return true;
-      if(!m_io_ok || m_lock==INVALID_HANDLE) return false;
-      const string tmp=m_path+".tmp";
-      const int handle=FileOpen(tmp,FILE_BIN|FILE_WRITE|FILE_COMMON);
-      if(handle==INVALID_HANDLE) { m_io_ok=false; return false; }
-      const uint bytes=FileWriteStruct(handle,m_record);
-      FileFlush(handle);
-      FileClose(handle);
-      if(bytes!=sizeof(m_record) || !FileMove(tmp,FILE_COMMON,m_path,FILE_COMMON|FILE_REWRITE))
-        { m_io_ok=false; return false; }
+      if(m_lock==INVALID_HANDLE || !VGSaveMemoryState(m_path,FILE_COMMON,m_memory_scope,m_memory_generation,record,memory,proof))
+        { m_io_ok=false; MemoryStatus("STORAGE_FAILED"); return false; }
       return true;
      }
+
+   bool Save()
+     { return SaveSnapshot(m_record,m_memory,m_close_proof); }
 
    bool Load()
      {
       if(m_tester) return true;
-      // A remaining write intent may be newer than the primary record.
-      // Never silently discard an interrupted replacement.
+      if(FileIsExist(m_path+".seal",FILE_COMMON) || FileIsExist(m_path+".seal.tmp",FILE_COMMON))
+        {
+         bool basket_valid=false;
+         if(!VGLoadMemoryState(m_path,FILE_COMMON,m_memory_scope,m_memory_generation,m_record,m_memory,m_close_proof,basket_valid))
+           {
+            // Try only the previously sealed payload for known protective action.
+            // Even a readable prior generation never authorizes fresh exposure here.
+            VGMemorySeal prior;
+            if(!basket_valid && VGReadMemorySeal(m_path+".seal",FILE_COMMON,m_memory_scope,prior))
+               VGReadMemoryEnvelope(m_path,FILE_COMMON,prior,m_record,m_memory,m_close_proof,basket_valid);
+            return false;
+           }
+         if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=9;migrated=0;phase="+EnumToString(m_record.phase));
+         return true;
+        }
+      // An unsealed temporary file may contain an interrupted intent.
       if(FileIsExist(m_path+".tmp",FILE_COMMON)) return false;
-      if(!FileIsExist(m_path,FILE_COMMON)) return true;
+      if(!FileIsExist(m_path,FILE_COMMON))
+        {
+         if(OwnOrders()) return false;
+         for(int i=PositionsTotal()-1;i>=0;i--) if(PositionGetTicket(i)!=0 && OwnPosition()) return false;
+         return Save();
+        }
       const int handle=FileOpen(m_path,FILE_BIN|FILE_READ|FILE_COMMON);
       if(handle==INVALID_HANDLE) return false;
       VGBasketRecord stored;
       ZeroMemory(stored);
       const ulong size=FileSize(handle);
-      bool valid=false,legacy=false;
+      bool valid=false;
       if(size==sizeof(stored))
          valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
       else if(size==sizeof(VGBasketRecordV7))
@@ -158,34 +185,35 @@ private:
          VGBasketRecordV7 old7;
          ZeroMemory(old7);
          if(FileReadStruct(handle,old7)==sizeof(old7))
-           { valid=VGMigrateBasketV7(old7,stored); legacy=valid; }
+           { valid=VGMigrateBasketV7(old7,stored); }
         }
       else if(size==sizeof(VGBasketRecordV6))
         {
          VGBasketRecordV6 old6;
          ZeroMemory(old6);
          if(FileReadStruct(handle,old6)==sizeof(old6))
-           { valid=VGMigrateBasketV6(old6,stored); legacy=valid; }
+           { valid=VGMigrateBasketV6(old6,stored); }
         }
       else if(size==sizeof(VGBasketRecordV5))
         {
          VGBasketRecordV5 old5;
          ZeroMemory(old5);
          if(FileReadStruct(handle,old5)==sizeof(old5))
-           { valid=VGMigrateBasketV5(old5,stored); legacy=valid; }
+           { valid=VGMigrateBasketV5(old5,stored); }
         }
       else
         {
          VGBasketRecordV4 old;
          ZeroMemory(old);
          if(size==sizeof(old) && FileReadStruct(handle,old)==sizeof(old))
-           { valid=VGMigrateBasketV4(old,stored); legacy=valid; }
+           { valid=VGMigrateBasketV4(old,stored); }
         }
       FileClose(handle);
       if(!valid) return false;
       m_record=stored;
-      if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=8;migrated="+IntegerToString((int)legacy)+";phase="+EnumToString(m_record.phase));
-      if(legacy && !Save())
+      if(m_record.identity>0) m_memory.last_identity=m_record.identity;
+      if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=9;migrated=1;phase="+EnumToString(m_record.phase));
+      if(!Save())
         {
          // Preserve the decoded ownership and known stop in memory.
          m_record.phase=VG_RECOVERY;
@@ -229,8 +257,21 @@ private:
       Status("RECOVERY REQUIRED: "+reason);
      }
 
-   void Closing(const string reason)
+   void Closing(const string reason,const MqlTick &tick)
      {
+      bool proof_changed=false;
+      if(m_record.planning_policy==ADAPTIVE_17 && m_live_count>0 && tick.time_msc>0 &&
+         VGValidQuote(tick.bid,tick.ask) && tick.bid>0.0 && tick.ask>0.0)
+        {
+         const double quote=m_record.plan.direction==VG_BUY ? tick.bid : tick.ask;
+         if(reason=="invalidation" && VGBoundaryReached(m_record.plan,quote) && m_close_proof.trigger_ms==0)
+           {
+            m_close_proof.origin=m_record.identity; m_close_proof.trigger_ms=tick.time_msc;
+            m_close_proof.trigger_quote=quote; proof_changed=true;
+           }
+         else if(reason!="invalidation" && m_record.phase!=VG_CLOSING && m_close_proof.other_ms==0)
+           { m_close_proof.origin=m_record.identity; m_close_proof.other_ms=tick.time_msc; proof_changed=true; }
+        }
       if(m_record.phase!=VG_CLOSING)
         {
          if(vg_research.Enabled())
@@ -260,6 +301,7 @@ private:
          m_record.phase=VG_CLOSING;
          Save();
         }
+      else if(proof_changed) Save();
       m_add_baseline=false;
       Status("CLOSING: "+reason);
      }
@@ -1056,15 +1098,33 @@ private:
       return VGValidNumber(required) && required>=0.0 && StrategyCeiling(ceiling) && required<=ceiling;
      }
 
-   bool SendEntry(const MqlTick &tick,const int level,const double volume)
+   bool RecheckAddition(const MqlTick &decision,const MqlTick &fresh,const int level,const bool permission)
+     {
+      if(level==1 || m_record.planning_policy!=ADAPTIVE_17) return true;
+      return permission && m_record.phase==VG_ACTIVE && !m_record.trailing_armed && !m_record.recovery_only &&
+             m_io_ok && m_reconciled && !m_dirty && m_net_known && m_config_matches && m_cost_quality==VG_COST_KNOWN &&
+             m_record.reservation_known && (m_record.pending_level==0 || m_record.pending_level==level) &&
+             VGAdditionQuoteCurrent(decision,fresh) &&
+             SeriesInfoInteger(m_symbol,PERIOD_M1,SERIES_SYNCHRONIZED) &&
+             (datetime)SeriesInfoInteger(m_symbol,PERIOD_M1,SERIES_LASTBAR_DATE)==VGAnchor(fresh.time,PERIOD_M1) &&
+             SeriesInfoInteger(m_symbol,m_config.pivot_tf,SERIES_SYNCHRONIZED) &&
+             (datetime)SeriesInfoInteger(m_symbol,m_config.pivot_tf,SERIES_LASTBAR_DATE)==VGAnchor(fresh.time,m_config.pivot_tf) &&
+             !VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? fresh.bid : fresh.ask);
+     }
+
+   bool SendEntry(const MqlTick &tick,const int level,const double volume,const bool addition_permission=false)
      {
       if(!VGLevelSelected(m_record.plan,level)) return ResearchReject("EXCLUDED_ENTRY",level);
+      if(level==1 && m_record.planning_policy==ADAPTIVE_17 &&
+         VGMemoryBlocked(m_memory,m_record.plan.direction,m_record.plan.ladder.prices[m_record.plan.start]))
+         return ResearchReject("STRUCTURAL_MEMORY",level);
       if(!m_io_ok || !VGTradeAllowed() || OwnOrders() || m_record.pending_level>0) return ResearchReject("ENTRY_PERMISSION_OR_PENDING",level);
       // Re-read executable quote and account capacity immediately before send.
       // A changed quote invalidates this decision; the next opportunity must cross afresh.
       MqlTick fresh;
       if(!ExecutionQuote(tick,fresh) || fresh.bid!=tick.bid || fresh.ask!=tick.ask ||
-         !m_record.reservation_known || !ReservationAllows(m_record.reserved_risk))
+         !m_record.reservation_known || !ReservationAllows(m_record.reserved_risk) ||
+         !RecheckAddition(tick,fresh,level,addition_permission))
         { PauseAdds(); return ResearchReject("FRESH_QUOTE_OR_STRATEGY_CAP",level); }
       if(m_record.planning_policy==ADAPTIVE_17)
         {
@@ -1110,7 +1170,8 @@ private:
       MqlTick final_quote;
       if(!ExecutionQuote(fresh,final_quote) || final_quote.bid!=fresh.bid || final_quote.ask!=fresh.ask ||
          !VGTradeAllowed() || OwnOrders() || !ReservationAllows(m_record.reserved_risk) ||
-         !VGStopValid(m_symbol,m_record.plan.direction,final_quote,stop) || !VGCheckRequest(req))
+         !VGStopValid(m_symbol,m_record.plan.direction,final_quote,stop) || !VGCheckRequest(req) ||
+         !RecheckAddition(tick,final_quote,level,addition_permission))
         {
          // The request has not been sent. Clear only this positively unsent intent.
          m_record.pending_level=0; m_record.pending_volume=0.0; m_record.pending_price=0.0;
@@ -1181,6 +1242,11 @@ private:
       m_record.close_time=tick.time;
       m_record.close_tag=(long)tick.time_msc;
       m_record.close_retcode=0;
+      if(m_record.planning_policy==ADAPTIVE_17 && m_close_proof.origin==m_record.identity)
+        {
+         m_close_proof.pending_tag=m_record.close_tag; m_close_proof.pending_member=leg.identifier;
+         m_close_proof.pending_cause=m_close_proof.trigger_ms>0 ? VG_STRUCTURAL_INTENT : VG_STRUCTURAL_OTHER;
+        }
       // Even when storage is impaired, never issue a duplicate unknown close.
       // A persistence failure blocks new exposure but must not prevent
       // an emergency close of this positively owned, exact position ticket.
@@ -1206,6 +1272,7 @@ private:
          m_record.close_time=0;
          m_record.close_tag=0;
          m_record.close_retcode=0;
+         ClearCloseProofSlot();
         }
       Save();
       m_retry=tick.time;
@@ -1272,16 +1339,16 @@ private:
       const double quote=(m_record.plan.direction==VG_BUY ? tick.bid : tick.ask);
       if(VGBoundaryReached(m_record.plan,quote))
         {
-         Closing("invalidation"); SendClose(tick); return true;
+         Closing("invalidation",tick); SendClose(tick); return true;
         }
       double net;
       if(MonetaryBoundary(quote,net))
         {
-         Closing("monetary loss cap"); SendClose(tick); return true;
+         Closing("monetary loss cap",tick); SendClose(tick); return true;
         }
       if(m_record.trailing_armed && (double)m_record.plan.direction*(quote-m_record.trail_stop)<=0.0)
         {
-         Closing("trailing stop"); SendClose(tick); return true;
+         Closing("trailing stop",tick); SendClose(tick); return true;
         }
       return false;
      }
@@ -1639,7 +1706,7 @@ private:
          if(m_record.trailing_armed) UpdateBrokerTrailing(tick);
          else if(m_record.planning_policy==ADAPTIVE_17 && decision.attempt &&
                  VGValidNumber(decision.current_net) && decision.current_net>0.0)
-           { Closing("activation broker constraint fallback"); SendClose(tick); }
+           { Closing("activation broker constraint fallback",tick); SendClose(tick); }
          return;
         }
       if(decision.fallback)
@@ -1652,7 +1719,7 @@ private:
          if(vg_research.Enabled())
             vg_research.Event("FIXED_TP_HIT",m_record.identity,0,
                "target="+VGRNum(decision.target)+";net_est="+VGRNum(decision.current_net));
-         Closing(m_cost_known ? "activation fallback" : "fixed TP (provisional costs)");
+         Closing(m_cost_known ? "activation fallback" : "fixed TP (provisional costs)",tick);
          SendClose(tick);
          return;
         }
@@ -1730,9 +1797,91 @@ private:
       const bool resolved=VGCloseResolved(order_known,terminal,m_record.close_volume,
                                          remaining,executed,has_exit,m_record.close_retcode);
       if(!resolved) return;
+      if(m_close_proof.pending_cause==VG_STRUCTURAL_INTENT && m_close_proof.linked_deal==0)
+        {
+         ulong deal,order;
+         if(VGFindLinkedClose(m_symbol,m_config.magic,m_close_proof.pending_member,m_close_proof.pending_tag,
+                              m_record.close_order,m_close_proof.trigger_ms,deal,order))
+           {
+            m_close_proof.linked_deal=deal; m_close_proof.linked_order=order;
+            m_close_proof.linked_member=m_close_proof.pending_member; m_close_proof.linked_tag=m_close_proof.pending_tag;
+           }
+         else if(m_close_proof.uncertain_tag==0 && remaining<m_record.close_volume-1e-8)
+           {
+            m_close_proof.uncertain_tag=m_close_proof.pending_tag; m_close_proof.uncertain_member=m_close_proof.pending_member;
+            m_close_proof.uncertain_order=m_record.close_order;
+           }
+        }
+      ClearCloseProofSlot();
       m_record.close_ticket=0; m_record.close_order=0; m_record.close_identifier=0;
       m_record.close_volume=0.0; m_record.close_time=0; m_record.close_tag=0; m_record.close_retcode=0;
       changed=true;
+     }
+
+   void ClearCloseProofSlot()
+     {
+      m_close_proof.pending_tag=0; m_close_proof.pending_member=0;
+      m_close_proof.pending_cause=VG_STRUCTURAL_UNKNOWN;
+     }
+
+   void MemoryStatus(const string value)
+     {
+      if(value==m_memory_status) return;
+      m_memory_status=value;
+      if(vg_research.Enabled()) vg_research.Event("MEMORY_STATUS",m_record.identity,0,"state="+value+";count="+(m_io_ok ? IntegerToString(m_memory.count) : "NA"));
+     }
+
+   void ResearchCorridor(const string event,const VGStructuralCorridor &corridor,const int count,
+                         const double bid=EMPTY_VALUE,const double ask=EMPTY_VALUE,const long observed_ms=0)
+     {
+      if(!vg_research.Enabled()) return;
+      vg_research.Event(event,corridor.origin,0,
+         StringFormat("origin=%I64d;direction=%d;entry=%s;invalidation=%s;rearm=%s;closed_ms=%I64d;cause=%s;count=%d;observed_ms=%I64d;bid=%s;ask=%s;source=%s",
+            corridor.origin,(int)corridor.direction,VGRNum(corridor.entry),VGRNum(corridor.invalidation),VGRNum(corridor.rearm),
+            corridor.closed_ms,EnumToString(corridor.cause),count,observed_ms,VGRNum(bid),VGRNum(ask),
+            event=="CORRIDOR_CREATED" ? "RECONCILED_CLOSE" : (event=="CORRIDOR_RESTORED" ? "STATE_RESTORE" : "EXECUTABLE_TICK")));
+     }
+
+   void FinishClosure(const MqlTick &tick)
+     {
+      if(!m_io_ok) { m_record.phase=VG_RECOVERY; MemoryStatus("STORAGE_FAILED"); return; }
+      if(m_closure_retry==tick.time) return;
+      m_closure_retry=tick.time;
+      VG_STRUCTURAL_CAUSE cause=VG_STRUCTURAL_OTHER;
+      if(m_record.planning_policy==ADAPTIVE_17 && m_deal_net<0.0)
+         cause=VGClassifyStructuralClosure(m_record,m_close_proof,m_symbol,m_config.magic);
+      const VG_DISARM_DECISION decision=VGDisarmDecision(true,m_reconciled && m_net_known && !m_dirty,m_deal_net,cause);
+      VGStructuralMemory next=m_memory;
+      VGStructuralCorridor corridor; ZeroMemory(corridor);
+      string failure="";
+      if(decision==VG_DISARM_UNRESOLVED) failure="ATTRIBUTION_UNRESOLVED";
+      else if(decision==VG_DISARM_REQUIRED)
+        {
+         if(!VGMakeCorridor(m_record.plan,m_record.identity,tick.time_msc,cause,corridor)) failure="FROZEN_GEOMETRY_INVALID";
+         else if(!VGMemoryAdd(next,corridor)) failure="CAPACITY_OR_ORIGIN_CONFLICT";
+        }
+      if(failure!="")
+        {
+         // Preserve the frozen basket and reservation, retry after evidence or rearm.
+         if(m_record.phase!=VG_CLOSING) { m_record.phase=VG_CLOSING; Save(); }
+         MemoryStatus(failure); Status("RECOVERY REQUIRED: "+failure); return;
+        }
+      if(m_record.identity<=next.last_handoff || m_record.identity>next.last_identity)
+        { m_record.phase=VG_CLOSING; MemoryStatus("ORIGIN_CONFLICT"); Status("RECOVERY REQUIRED: duplicate closure identity"); return; }
+      next.last_handoff=m_record.identity;
+      VGBasketRecord flat; VGInitFlatRecord(flat);
+      VGCloseEvidence cleared; ZeroMemory(cleared);
+      // Commit the flat transition and the memory together, before resetting the
+      // frozen record, releasing admission or reporting the close a second time.
+      if(!SaveSnapshot(flat,next,cleared))
+        { m_record.phase=VG_RECOVERY; MemoryStatus("STORAGE_FAILED"); Status("RECOVERY REQUIRED: close handoff not committed"); return; }
+      m_memory=next; m_memory_mask_valid=false;
+      if(decision==VG_DISARM_REQUIRED) ResearchCorridor("CORRIDOR_CREATED",corridor,m_memory.count);
+      ReportBasket();
+      if(vg_research.Enabled()) vg_research.Event("RISK_RELEASED",m_record.identity,0,"reason=RECONCILED_FLAT;amount="+VGRNum(m_record.reserved_risk));
+      ResetRecord(); MemoryStatus("READY");
+      if(m_config.planning_policy==ADAPTIVE_17) RefreshCostModel(tick.time);
+      Status("FLAT: basket closed");
      }
 
    void Reconcile(const MqlTick &tick)
@@ -1860,17 +2009,12 @@ private:
         }
       else if(filled) RefreshCostModel(tick.time);
       if(m_live_count>0 && (unprotected || unexpected) && m_record.phase!=VG_RECOVERY)
-         Closing(unprotected ? "missing or weakened broker SL" : "unexpected position closure");
+         Closing(unprotected ? "missing or weakened broker SL" : "unexpected position closure",tick);
       if(m_live_count==0 && m_record.member_count>0 && m_record.pending_level==0 &&
          m_record.close_ticket==0 && m_reconciled && !OwnOrders() &&
          m_record.phase!=VG_RECOVERY)
         {
-         ReportBasket();
-         if(vg_research.Enabled()) vg_research.Event("RISK_RELEASED",m_record.identity,0,"reason=RECONCILED_FLAT;amount="+VGRNum(m_record.reserved_risk));
-         ResetRecord();
-         if(m_config.planning_policy==ADAPTIVE_17) RefreshCostModel(tick.time);
-         if(!Save()) Recovery("cannot persist flat state");
-         else Status("FLAT: basket closed");
+         FinishClosure(tick);
         }
       else if(m_record.phase==VG_ACTIVE && !m_reconciled) Status("RECOVERY REQUIRED: waiting for deal history");
       else if(m_record.pending_level>0 && m_record.pending_time>0 &&
@@ -1899,6 +2043,8 @@ public:
       m_add_baseline=false; m_previous_add=0.0;
       m_closed_count=0; m_winners=0; m_closed_net=0.0; m_worst_result=0.0;
       m_max_drawdown=0.0; m_max_exposure=0.0; m_metric_save=0; m_unprotected=false;
+      ZeroMemory(m_memory); m_memory_generation=0; m_last_memory_ms=0; m_memory_scope=0;
+      m_memory_status="READY"; m_memory_mask_valid=false;
       ResetRecord();
       m_min=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
       m_max=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX);
@@ -1910,6 +2056,7 @@ public:
         {
          const string key=AccountInfoString(ACCOUNT_SERVER)+"|"+symbol;
          m_path=StringFormat("VWAPGrid_%I64d_%I64u_%I64u.bin",AccountInfoInteger(ACCOUNT_LOGIN),config.magic,Hash(key));
+         m_memory_scope=Hash(m_path);
          m_lock=FileOpen(m_path+".lock",FILE_COMMON|FILE_BIN|FILE_READ|FILE_WRITE);
          if(m_lock==INVALID_HANDLE)
            {
@@ -1923,6 +2070,7 @@ public:
             // with a guessed basket or allow new exposure.
             m_io_ok=false;
             m_record.phase=VG_RECOVERY;
+            MemoryStatus("STORAGE_UNAVAILABLE");
             Status("RECOVERY REQUIRED: stored basket unreadable");
            }
         }
@@ -1937,6 +2085,7 @@ public:
             m_record.recovery_offset==config.recovery_offset && m_record.risk_percent==config.grid_risk_percent &&
             m_record.original_cap==config.loss_cap && m_record.profit_lock_percent==config.profit_lock_percent &&
             m_record.entry_deviation==config.deviation;
+      if(m_io_ok) for(int i=0;i<m_memory.count;i++) ResearchCorridor("CORRIDOR_RESTORED",m_memory.records[i],m_memory.count);
       RefreshCostModel(TimeCurrent());
       return true;
      }
@@ -1960,6 +2109,49 @@ public:
    VG_DIRECTION Direction() { return m_record.phase==VG_FLAT ? VG_NEUTRAL : m_record.plan.direction; }
    bool Flat() { return m_record.phase==VG_FLAT && m_io_ok; }
    void ResearchCostContext() { EmitCostModel(); }
+   // Observe actual quote ticks independently of entry direction and regime.
+   bool ObserveStructuralMemory(const MqlTick &tick)
+     {
+      if(!m_io_ok || tick.time_msc<=m_last_memory_ms || !VGValidQuote(tick.bid,tick.ask) || tick.bid<=0 || tick.ask<=0) return false;
+      m_last_memory_ms=tick.time_msc;
+      if(m_memory.count==0) return false;
+      bool recovery=false;
+      for(int i=0;i<m_memory.count;i++) if(VGCorridorRecovered(m_memory.records[i],tick.bid,tick.ask,tick.time_msc)) { recovery=true; break; }
+      if(!recovery) return false;
+      VGStructuralMemory next=m_memory;
+      if(VGMemoryRearm(next,tick.bid,tick.ask,tick.time_msc)<=0) return false;
+      if(!SaveSnapshot(m_record,next,m_close_proof)) return false;
+      int remaining=m_memory.count;
+      for(int i=0;i<m_memory.count;i++) if(VGCorridorRecovered(m_memory.records[i],tick.bid,tick.ask,tick.time_msc))
+         ResearchCorridor("CORRIDOR_REARMED",m_memory.records[i],--remaining,tick.bid,tick.ask,tick.time_msc);
+      m_memory=next; m_memory_mask_valid=false;
+      return true;
+     }
+   bool StructuralMemoryReady() { return m_io_ok && m_memory.count>=0 && m_memory.count<=VG_MEMORY_CAPACITY; }
+   int StructuralCount() { return StructuralMemoryReady() ? m_memory.count : -1; }
+   long StructuralBlockingOrigin(const VG_DIRECTION dir,const double price)
+     {
+      if(!StructuralMemoryReady()) return 0;
+      for(int i=0;i<m_memory.count;i++) if(VGCorridorContains(m_memory.records[i],dir,price)) return m_memory.records[i].origin;
+      return 0;
+     }
+   int StructuralBlockedMask(const VGExtendedLadder &ladder,const VG_DIRECTION dir)
+     {
+      if(!StructuralMemoryReady() || ladder.count<2 || ladder.count>VG_EXTENDED_SLOTS) return (1<<VG_EXTENDED_SLOTS)-1;
+      bool same=m_memory_mask_valid && m_memory_mask_count==ladder.count;
+      if(same) for(int i=0;i<ladder.count;i++) if(m_memory_prices[i]!=ladder.prices[i]) { same=false; break; }
+      if(!same)
+        {
+         m_memory_buy_mask=VGMemoryBlockedMask(m_memory,VG_BUY,ladder.prices,ladder.count);
+         m_memory_sell_mask=VGMemoryBlockedMask(m_memory,VG_SELL,ladder.prices,ladder.count);
+         m_memory_mask_count=ladder.count;
+         for(int i=0;i<ladder.count;i++) m_memory_prices[i]=ladder.prices[i];
+         m_memory_mask_valid=true;
+        }
+      return dir==VG_BUY ? m_memory_buy_mask : (dir==VG_SELL ? m_memory_sell_mask : 0);
+     }
+   bool StructuralBlocked(const VG_DIRECTION dir,const double price)
+     { return VGMemoryBlocked(m_memory,dir,price); }
    bool EntryReady()
      {
       double ceiling;
@@ -1996,7 +2188,7 @@ public:
         }
       if(m_live_count>0 && VGBoundaryReached(m_record.plan,
                             m_record.plan.direction==VG_BUY ? tick.bid : tick.ask))
-         Closing("invalidation");
+         Closing("invalidation",tick);
       if(m_record.phase==VG_CLOSING)
         { SendClose(tick); return false; }
       if(VGNormalizedPolicy(m_record.planning_policy))
@@ -2014,10 +2206,10 @@ public:
         }
       double net;
       if(m_live_count>0 && MonetaryBoundary(quote,net))
-        { Closing("monetary loss cap"); SendClose(tick); return false; }
+        { Closing("monetary loss cap",tick); SendClose(tick); return false; }
       if(m_live_count>0 && m_record.trailing_armed &&
          (m_record.plan.direction==VG_BUY ? quote<=m_record.trail_stop : quote>=m_record.trail_stop))
-        { Closing("trailing stop"); SendClose(tick); return false; }
+        { Closing("trailing stop",tick); SendClose(tick); return false; }
       if(m_record.planning_policy==ADAPTIVE_17 && m_record.deepest>0 &&
          (m_record.deepest>=m_record.plan.depth || m_record.trailing_armed) && !m_record.recovery_only)
         {
@@ -2043,7 +2235,7 @@ public:
         {
          if(vg_research.Enabled()) vg_research.Event("FIXED_TP_HIT",m_record.identity,0,
              "target="+VGRNum(target)+";net_est="+VGRNum(net));
-         Closing("fixed TP"); SendClose(tick); return false;
+         Closing("fixed TP",tick); SendClose(tick); return false;
         }
       ManageTrailing(tick,quote);
       return false;
@@ -2055,6 +2247,8 @@ public:
          "direction="+IntegerToString((int)signal.direction)+";pivot="+VGRNum(signal.pivot)+";quote="+VGRNum(signal.quote));
       if(!Flat() || signal.direction==VG_NEUTRAL || !VGTradeAllowed() || OwnOrders())
         { if(vg_research.Enabled()) vg_research.Event("INITIAL_REJECT",0,1,"NOT_FLAT_OR_PERMISSION"); return; }
+      if(m_config.planning_policy==ADAPTIVE_17 && VGMemoryBlocked(m_memory,signal.direction,signal.pivot))
+        { Status("ENTRY BLOCKED: structural memory"); return; }
       VGPlan plan;
       const bool normalized=VGNormalizedPolicy(m_config.planning_policy);
       const bool geometry=(m_config.planning_policy==RECOVERY_EFFICIENT);
@@ -2244,7 +2438,9 @@ public:
       if(normalized)
         { m_remaining_risk=loss; m_remaining_ms=tick.time_msc; m_remaining_stale=false; }
       m_sequence++;
-      m_record.identity=(long)tick.time_msc+m_sequence;
+      long identity=(long)tick.time_msc+m_sequence;
+      if(identity<=m_memory.last_identity) identity=m_memory.last_identity+1;
+      m_record.identity=identity; m_memory.last_identity=identity;
       m_record.phase=VG_OPENING;
       if(vg_research.Enabled())
         {
@@ -2311,16 +2507,16 @@ public:
       m_observed_add=true; m_observed_quote=quote;
      }
 
-   void PauseAdds()
+   void PauseAdds(const string reason="GATE_CLOSED")
      {
       MarkMissed(m_crossed_add_mask,"GATE_CLOSED");
       if(m_add_baseline && vg_research.Enabled()) vg_research.Event("ADD_CONTROL",m_record.identity,0,
-         "state=PAUSE_ADDS;reason=GATE_CLOSED");
+         "state=PAUSE_ADDS;reason="+reason);
       m_add_baseline=false; m_crossed_add_mask=0;
      }
 
    // Independent observational baseline, never consumed by trading logic.
-   void ResearchCrossings(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool allowed)
+   void ResearchCrossings(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool allowed,const string regime_state,const bool market_ready)
      {
       if(!vg_research.Enabled()) return;
       if(m_record.phase==VG_FLAT || m_record.plan.depth<1 || m_record.deepest<1)
@@ -2341,10 +2537,12 @@ public:
             const double mid=tick.bid+(tick.ask-tick.bid)*0.5;
             const bool aligned=macro.valid && (m_record.plan.direction==VG_BUY ? mid>macro.value : mid<macro.value);
             vg_research.Event("ADDITION_CROSS",m_record.identity,level,
-               StringFormat("quote=%s;pivot=%s;regime_allowed=%d;macro_aligned=%d;phase=%d;pending=%d;reconciled=%d;storage_ok=%d;config_ok=%d;trail=%d;actual_baseline=%d",
+               StringFormat("quote=%s;pivot=%s;regime_allowed=%d;macro_aligned=%d;phase=%d;pending=%d;reconciled=%d;storage_ok=%d;config_ok=%d;trail=%d;actual_baseline=%d;macro_relation=%s;regime=%s;market_ready=%d;cost_quality=%s;recovery_only=%d",
                   VGRNum(quote),VGRNum(m_record.plan.ladder.prices[VGLevelIndex(m_record.plan,level)]),
                   (int)allowed,(int)aligned,(int)m_record.phase,m_record.pending_level,(int)m_reconciled,
-                  (int)m_io_ok,(int)m_config_matches,(int)m_record.trailing_armed,(int)m_add_baseline));
+                  (int)m_io_ok,(int)m_config_matches,(int)m_record.trailing_armed,(int)m_add_baseline,
+                  EnumToString(VGMacroRelation(m_record.plan.direction,tick.bid,tick.ask,macro)),regime_state,
+                  (int)market_ready,EnumToString(m_cost_quality),(int)m_record.recovery_only));
            }
         }
       m_research_previous=true; m_research_quote=quote; m_research_id=m_record.identity;
@@ -2370,6 +2568,25 @@ public:
    void View(VGBasketView &out)
      {
       ZeroMemory(out);
+      out.memory_ready=StructuralMemoryReady(); out.memory_status=m_memory_status;
+      out.memory_buy_i=EMPTY_VALUE; out.memory_buy_r=EMPTY_VALUE;
+      out.memory_sell_i=EMPTY_VALUE; out.memory_sell_r=EMPTY_VALUE;
+      if(out.memory_ready) for(int i=0;i<m_memory.count;i++)
+        {
+         const VGStructuralCorridor c=m_memory.records[i];
+         if(c.direction==VG_BUY)
+           {
+            out.memory_buy++;
+            if(!VGValidNumber(out.memory_buy_r) || c.rearm<out.memory_buy_r)
+              { out.memory_buy_i=c.invalidation; out.memory_buy_r=c.rearm; out.memory_buy_cause=EnumToString(c.cause); }
+           }
+         else
+           {
+            out.memory_sell++;
+            if(!VGValidNumber(out.memory_sell_r) || c.rearm>out.memory_sell_r)
+              { out.memory_sell_i=c.invalidation; out.memory_sell_r=c.rearm; out.memory_sell_cause=EnumToString(c.cause); }
+           }
+        }
       out.phase=m_record.phase;
       out.status=(m_status=="" ? "FLAT" : m_status);
       out.cost_known=m_cost_known; out.cost_quality=m_cost_quality;
@@ -2473,17 +2690,28 @@ public:
 
    // Called after Manage on the same tick, only with synchronized market data.
    // The later regime filter supplies the directional gate through allowed.
-   void ConsiderAddition(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool allowed)
+   void ConsiderAddition(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool allowed,const string regime_state,const bool market_ready)
      {
       if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || !m_reconciled || !m_io_ok || !m_config_matches || m_record.trailing_armed ||
          m_record.recovery_only || !m_record.reservation_known || !ReservationAllows(m_record.reserved_risk) ||
          m_record.deepest<1 || m_record.deepest>=m_record.plan.depth ||
          !allowed || !macro.valid || !VGTradeAllowed() || OwnOrders() ||
          (m_record.planning_policy==ADAPTIVE_17 && (m_cost_quality!=VG_COST_KNOWN || !m_net_known || m_dirty)))
-        { PauseAdds(); return; }
+        {
+         string reason="GATE_CLOSED";
+         if(!m_io_ok) reason="STORAGE_UNAVAILABLE";
+         else if(!market_ready || !macro.valid) reason="MARKET_UNAVAILABLE";
+         else if(!allowed) reason="REGIME_OR_MARKET_GATE";
+         else if(m_record.recovery_only || m_record.trailing_armed) reason="RECOVERY_ONLY";
+         else if(m_record.planning_policy==ADAPTIVE_17 && m_cost_quality!=VG_COST_KNOWN) reason="COST_NOT_KNOWN";
+         else if(!m_reconciled || m_dirty || !m_net_known) reason="RECONCILIATION_REQUIRED";
+         PauseAdds(reason); return;
+        }
       const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
       const bool aligned=(m_record.plan.direction==VG_BUY ? midpoint>macro.value : midpoint<macro.value);
-      if(!aligned) { PauseAdds(); return; }
+      const VG_MACRO_RELATION relation=VGMacroRelation(m_record.plan.direction,tick.bid,tick.ask,macro);
+      if(m_record.planning_policy==ADAPTIVE_17 ? (!VGAdaptiveAdditionPermission(relation,allowed) || !market_ready || regime_state!="NORMAL") : !aligned)
+        { PauseAdds("MACRO_OR_REGIME_GATE"); return; }
       const double quote=(m_record.plan.direction==VG_BUY ? tick.ask : tick.bid);
       if(!m_add_baseline)
         {
@@ -2505,7 +2733,9 @@ public:
       const int selected_bit=1<<(level-1);
       MarkMissed(m_crossed_add_mask&~selected_bit,"DEEPER_CROSS_SELECTED");
       if(m_record.phase!=VG_ACTIVE) return;
-      if(vg_research.Enabled()) vg_research.Event("ADDITION_SIGNAL",m_record.identity,level,"quote="+VGRNum(quote));
+      if(vg_research.Enabled()) vg_research.Event("ADDITION_SIGNAL",m_record.identity,level,"quote="+VGRNum(quote)+
+         ";policy="+EnumToString(m_record.planning_policy)+";macro_relation="+EnumToString(relation)+
+         ";regime="+regime_state+";regime_allowed="+IntegerToString((int)allowed)+";market_ready="+IntegerToString((int)market_ready));
       if(VGBoundaryReached(m_record.plan,m_record.plan.direction==VG_BUY ? tick.bid : tick.ask))
         { MarkMissed(selected_bit,"INVALIDATION_REACHED"); return; }
       double volume,loss,margin;
@@ -2541,7 +2771,7 @@ public:
       if(!ReservationAllows(reserve)) { PauseAdds(); Status("PAUSE_ADDS: strategy risk ceiling"); return; }
       m_record.reserved_risk=reserve;
       m_record.planned_loss=loss; m_record.planned_margin=margin;
-      if(!SendEntry(tick,level,volume)) MarkMissed(selected_bit,"ENTRY_REQUEST_NOT_CONFIRMED");
+      if(!SendEntry(tick,level,volume,VGAdaptiveAdditionPermission(relation,allowed))) MarkMissed(selected_bit,"ENTRY_REQUEST_NOT_CONFIRMED");
      }
   };
 

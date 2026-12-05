@@ -1,0 +1,113 @@
+#ifndef VWAP_GRID_STRUCTURAL_MEMORY_MQH
+#define VWAP_GRID_STRUCTURAL_MEMORY_MQH
+#include "BasketPlan.mqh"
+
+#define VG_MEMORY_CAPACITY 1024
+enum VG_STRUCTURAL_CAUSE { VG_STRUCTURAL_UNKNOWN=0, VG_STRUCTURAL_OTHER=1, VG_STRUCTURAL_SL=2, VG_STRUCTURAL_INTENT=3 };
+struct VGStructuralCorridor
+  {
+   long origin,closed_ms;
+   VG_DIRECTION direction;
+   VG_STRUCTURAL_CAUSE cause;
+   double entry,invalidation,rearm;
+  };
+struct VGStructuralMemory
+  {
+   int count;
+   long last_identity,last_handoff;
+   VGStructuralCorridor records[VG_MEMORY_CAPACITY];
+  };
+
+bool VGValidCorridor(const VGStructuralCorridor &c)
+  {
+   return c.origin>0 && c.closed_ms>0 && (c.cause==VG_STRUCTURAL_SL || c.cause==VG_STRUCTURAL_INTENT) &&
+          VGValidNumber(c.entry) && VGValidNumber(c.invalidation) && VGValidNumber(c.rearm) &&
+          c.entry>0.0 && c.invalidation>0.0 && c.rearm>0.0 &&
+          (c.direction==VG_BUY ? c.invalidation<c.entry && c.entry<c.rearm :
+           c.direction==VG_SELL && c.rearm<c.entry && c.entry<c.invalidation);
+  }
+
+bool VGMakeCorridor(const VGPlan &plan,const long origin,const long closed_ms,
+                    const VG_STRUCTURAL_CAUSE cause,VGStructuralCorridor &out)
+  {
+   ZeroMemory(out);
+   if(!VGValidGeometry(plan) || (plan.direction!=VG_BUY && plan.direction!=VG_SELL) ||
+      plan.ladder.count<2 || plan.ladder.count>VG_MAX_PIVOTS || plan.start<0 || plan.start>=plan.ladder.count ||
+      plan.invalidation_index<0 || plan.invalidation_index>=plan.ladder.count) return false;
+   for(int i=0;i<plan.ladder.count;i++)
+     if(!VGValidNumber(plan.ladder.prices[i]) || plan.ladder.prices[i]<=0.0 ||
+        (i>0 && plan.ladder.prices[i]<=plan.ladder.prices[i-1])) return false;
+   const int next=plan.start+(int)plan.direction;
+   if(next<0 || next>=plan.ladder.count) return false;
+   out.origin=origin; out.closed_ms=closed_ms; out.direction=plan.direction; out.cause=cause;
+   out.entry=plan.ladder.prices[plan.start]; out.invalidation=VGInvalidation(plan); out.rearm=plan.ladder.prices[next];
+   return VGValidCorridor(out);
+  }
+
+bool VGCorridorContains(const VGStructuralCorridor &c,const VG_DIRECTION dir,const double price)
+  {
+   return c.direction==dir && (dir==VG_BUY ? price>=c.invalidation && price<c.rearm :
+                              dir==VG_SELL && price>c.rearm && price<=c.invalidation);
+  }
+
+bool VGMemoryBlocked(const VGStructuralMemory &m,const VG_DIRECTION dir,const double price)
+  {
+   if(m.count<0 || m.count>VG_MEMORY_CAPACITY) return true;
+   for(int i=0;i<m.count;i++) if(VGCorridorContains(m.records[i],dir,price)) return true;
+   return false;
+  }
+
+int VGMemoryBlockedMask(const VGStructuralMemory &m,const VG_DIRECTION dir,const double &prices[],const int count)
+  {
+   if(count<2 || count>VG_MAX_PIVOTS || count>ArraySize(prices)) return (1<<VG_MAX_PIVOTS)-1;
+   int mask=0;
+   for(int i=0;i<count;i++) if(VGMemoryBlocked(m,dir,prices[i])) mask|=1<<i;
+   return mask;
+  }
+
+bool VGMemoryAdd(VGStructuralMemory &m,const VGStructuralCorridor &c)
+  {
+   if(!VGValidCorridor(c) || m.count<0 || m.count>VG_MEMORY_CAPACITY) return false;
+   for(int i=0;i<m.count;i++) if(m.records[i].origin==c.origin)
+     return m.records[i].direction==c.direction && m.records[i].entry==c.entry &&
+            m.records[i].invalidation==c.invalidation && m.records[i].rearm==c.rearm &&
+            m.records[i].closed_ms==c.closed_ms && m.records[i].cause==c.cause;
+   if(c.origin<=m.last_handoff) return true; // Durable completed origin: never resurrect it.
+   if(m.count==VG_MEMORY_CAPACITY || (m.count>0 && c.origin<=m.records[m.count-1].origin)) return false;
+   m.records[m.count++]=c;
+   if(c.origin>m.last_identity) m.last_identity=c.origin;
+   return true;
+  }
+
+bool VGCorridorRecovered(const VGStructuralCorridor &c,const double bid,const double ask,const long observed_ms)
+  {
+   return observed_ms>c.closed_ms && VGValidQuote(bid,ask) && bid>0.0 && ask>0.0 &&
+          (c.direction==VG_BUY ? bid>=c.rearm : ask<=c.rearm);
+  }
+
+int VGMemoryRearm(VGStructuralMemory &m,const double bid,const double ask,const long observed_ms)
+  {
+   if(m.count<0 || m.count>VG_MEMORY_CAPACITY) return 0;
+   int kept=0,removed=0;
+   for(int i=0;i<m.count;i++)
+     {
+      if(VGCorridorRecovered(m.records[i],bid,ask,observed_ms)) { removed++; continue; }
+      if(kept!=i) m.records[kept]=m.records[i];
+      kept++;
+     }
+   for(int i=kept;i<m.count;i++) ZeroMemory(m.records[i]);
+   m.count=kept;
+   return removed;
+  }
+
+bool VGValidateMemory(const VGStructuralMemory &m)
+  {
+   if(m.count<0 || m.count>VG_MEMORY_CAPACITY || m.last_handoff<0 || m.last_identity<m.last_handoff) return false;
+   for(int i=0;i<m.count;i++)
+     {
+      if(!VGValidCorridor(m.records[i]) || m.records[i].origin>m.last_identity) return false;
+      if(i>0 && m.records[i].origin<=m.records[i-1].origin) return false;
+     }
+   return true;
+  }
+#endif

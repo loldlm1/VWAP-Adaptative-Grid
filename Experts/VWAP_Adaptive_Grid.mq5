@@ -229,9 +229,17 @@ void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
          const bool micro_ok=(Planning_Policy==ADAPTIVE_17 ?
             (VGExtendedEligibleMask(g_extended_ladder,dir)&(1<<i))!=0 :
             (micro.valid && (dir==VG_BUY ? p<limit : p>limit)));
+         const bool memory_known=Planning_Policy==ADAPTIVE_17 && g_basket.StructuralMemoryReady() &&
+            i<g_extended_ladder.count && g_extended_ladder.prices[i]==p;
+         const int memory_mask=memory_known ? g_basket.StructuralBlockedMask(g_extended_ladder,dir) : 0;
+         const long origin=memory_known ? g_basket.StructuralBlockingOrigin(dir,p) : 0;
+         if(origin>0) vg_research.Event("CORRIDOR_BLOCKED",id,0,
+            StringFormat("origin=%I64d;direction=%d;pivot=%s;index=%d;mask=%d;count=%d;source=RAW_CROSS",
+                         origin,(int)dir,VGRNum(p),i,memory_mask,g_basket.StructuralCount()));
          vg_research.Event("INITIAL_CROSS",id,0,
-             StringFormat("direction=%d;pivot=%s;index=%d;can_start=%d;macro_ok=%d;micro_ok=%d;regime_allowed=%d",
-             (int)dir,VGRNum(p),i,(int)flat,(int)macro_ok,(int)micro_ok,(int)g_regime.Allowed(dir)));
+             StringFormat("direction=%d;pivot=%s;index=%d;can_start=%d;macro_ok=%d;micro_ok=%d;regime_allowed=%d;memory_blocked=%s;memory_mask=%s",
+             (int)dir,VGRNum(p),i,(int)flat,(int)macro_ok,(int)micro_ok,(int)g_regime.Allowed(dir),
+             memory_known ? IntegerToString((int)(origin>0)) : "NA",memory_known ? IntegerToString(memory_mask) : "NA"));
         }
      }
    g_research_baseline=true; g_research_bid=tick.bid; g_research_ask=tick.ask;
@@ -252,15 +260,16 @@ void OnTick()
    if(g_research_quote_invalid && vg_research.Enabled()) vg_research.Event("QUOTE_RESTORED",g_basket.ResearchId(),0,"reason=VALID_EXECUTABLE_QUOTE");
    g_research_quote_invalid=false;
    const bool can_start=g_basket.Manage(tick);
+   if(g_basket.ObserveStructuralMemory(tick)) g_extended_signals.Reset();
    g_regime.Refresh(_Symbol,tick.time);
    g_basket.ObserveRegime(g_regime.State(g_basket.Direction())=="FREEZE");
    ZeroMemory(macro); ZeroMemory(micro); ZeroMemory(ladder);
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset(); g_extended_signals.Reset(); ZeroMemory(g_extended_ladder);
-      g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
+      g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),false);
       if(Planning_Policy!=ADAPTIVE_17 && !can_start && macro.valid)
-         g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
+         g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),false);
       else g_basket.PauseAdds();
       if(g_last_status!="MARKET DATA UNAVAILABLE")
         {
@@ -280,11 +289,13 @@ void OnTick()
      {
       g_market.ExtendedSnapshot(g_extended_ladder);
       g_extended_signals.Evaluate(tick.bid,tick.ask,macro,g_extended_ladder,
-                                 can_start && g_basket.EntryReady() && g_regime.Allowed(macro_direction),signal);
+                                 can_start && g_basket.EntryReady() && g_regime.Allowed(macro_direction),signal,
+                                 g_basket.StructuralBlockedMask(g_extended_ladder,macro_direction));
      }
    else g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,g_config.entry_mode,Standard_Deviation,
                            can_start && g_regime.Allowed(macro_direction),signal);
-   g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
+   const bool market_ready=Planning_Policy!=ADAPTIVE_17 || g_extended_ladder.classified;
+   g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),market_ready);
    if(can_start && signal.direction!=VG_NEUTRAL)
      {
       VGRegimeDecision context; ZeroMemory(context);
@@ -292,7 +303,7 @@ void OnTick()
       g_basket.Start(tick,signal,ladder,micro,context,g_extended_ladder);
      }
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()) &&
-                                                (Planning_Policy!=ADAPTIVE_17 || g_extended_ladder.classified));
+                                                market_ready,g_regime.State(g_basket.Direction()),market_ready);
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
       PrintFormat("VWAP Grid: %s | direction=%s pivot=%s quote=%s",

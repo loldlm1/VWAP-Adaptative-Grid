@@ -5,7 +5,7 @@
 
 #define VG_VISUAL_SEGMENTS 360
 #define VG_FREEZE_BOXES 64
-#define VG_PANEL_MAX_ROWS 36
+#define VG_PANEL_MAX_ROWS 42
 
 const color VG_BACKGROUND=C'44,45,50';
 const color VG_PANEL=C'31,33,38';
@@ -403,6 +403,16 @@ private:
             DoubleToString(regime.adverse_ker,2)+" / "+DoubleToString(regime.expansion,5)+" / "+DoubleToString(regime.p80,5) : "warming up");
          AddRow(rows,n,"Cost estimate",basket.cost_quality==VG_COST_UNAVAILABLE ? "UNAVAILABLE" : (basket.cost_known ? "ESTIMATED" : "PROVISIONAL"),
                 basket.cost_known ? VG_UI_LABEL : VG_UI_WARNING);
+         if(basket.requested_policy==ADAPTIVE_17 || basket.memory_buy+basket.memory_sell>0 || !basket.memory_ready)
+           {
+            Section(rows,n,"STRUCTURAL MEMORY");
+            AddRow(rows,n,"State",basket.memory_status,basket.memory_status=="READY" ? VG_UI_VALUE : VG_UI_WARNING);
+            AddRow(rows,n,"BUY / SELL",basket.memory_ready ? IntegerToString(basket.memory_buy)+" / "+IntegerToString(basket.memory_sell) : "n/a");
+            if(basket.memory_ready && basket.memory_buy>0)
+               AddRow(rows,n,"BUY I / R",Price(basket.memory_buy_i)+" / "+Price(basket.memory_buy_r)+" "+StringSubstr(basket.memory_buy_cause,14));
+            if(basket.memory_ready && basket.memory_sell>0)
+               AddRow(rows,n,"SELL I / R",Price(basket.memory_sell_i)+" / "+Price(basket.memory_sell_r)+" "+StringSubstr(basket.memory_sell_cause,14));
+           }
          Section(rows,n,"PLAN / VALUATION");
          AddRow(rows,n,"Policy",PlanningName(basket));
          GeometryRows(rows,n,basket,micro);
@@ -450,6 +460,7 @@ private:
       AddRow(rows,n,"Market",DirectionName(direction)+" / "+regime_name,regime_color);
       AddRow(rows,n,"Basket",(basket.active ? DirectionName(basket.plan.direction)+" / " : "")+
              BasketPhase(basket),phase_color);
+      if(basket.memory_status!="READY") AddRow(rows,n,"Memory",basket.memory_status,VG_UI_WARNING);
       if(!basket.active)
         {
          AddRow(rows,n,"Strategy",PlanningName(basket));
@@ -790,7 +801,7 @@ public:
          for(int i=0;i<count;i++) PaintRow(i,rows[first+i]);
          for(int i=count;i<VG_PANEL_MAX_ROWS;i++)
            { DeleteKey("row_l"+IntegerToString(i)); DeleteKey("row_v"+IntegerToString(i)); }
-         const bool urgent=basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
+         const bool urgent=basket.memory_status!="READY" || basket.risk_overrun || basket.phase==VG_RECOVERY || basket.phase==VG_CLOSING;
          const string status=(basket.risk_overrun ? "RISK OVERRUN - ADDITIONS BLOCKED" : basket.status);
          const int footer=m_y+32+count*m_row_step;
          Label("status",m_x+10,footer,Short(status,m_panel_width<300 ? 32 : 49),urgent ? VG_UI_WARNING : VG_UI_SECTION,9);

@@ -29,3 +29,5 @@ Repository name retains its original spelling; project documentation uses "Adapt
 ### Research diagnostics (v0.1.0 T08; extended in v0.2.0 T04–T05)
 
 Enable `Research_Debug` in a single real-tick tester run to export a local CSV. See [research export](docs/research-export.md). Default false; excluded from optimization.
+
+A03 extends ADAPTIVE_17 with structural memory and regime-based frozen additions within the same provisional v0.5.0 candidate. See the [implementation contract](docs/adaptive-17.md) and [native validation requirements](docs/validation.md); not a released or live-qualified build.

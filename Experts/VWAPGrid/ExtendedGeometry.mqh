@@ -2,6 +2,7 @@
 #define VWAP_GRID_EXTENDED_GEOMETRY_MQH
 #include "VWAP.mqh"
 #include "Signals.mqh"
+#include "StructuralMemory.mqh"
 
 #define VG_EXTENDED_SLOTS 17
 enum VG_DEPTH_CLASS { VG_DEPTH_UNKNOWN=0, VG_NEAR=1, VG_INTERMEDIATE=2, VG_FAR=3 };
@@ -148,6 +149,31 @@ bool VGAdverseCross(const VG_DIRECTION dir,const double previous,const double cu
           (dir==VG_SELL && previous<price && current>=price);
   }
 
+// Macro relation is evaluated against the frozen basket direction. A valid
+// opposite relation is not an invalid or neutral observation.
+enum VG_MACRO_RELATION { VG_MACRO_INVALID=0, VG_MACRO_NEUTRAL=1, VG_MACRO_ALIGNED=2, VG_MACRO_OPPOSITE=3 };
+VG_MACRO_RELATION VGMacroRelation(const VG_DIRECTION direction,const double bid,const double ask,const VGVWAPSnapshot &macro)
+  {
+   if((direction!=VG_BUY && direction!=VG_SELL) || !macro.valid || !VGValidNumber(macro.value) ||
+      !VGValidQuote(bid,ask) || bid<=0.0 || ask<=0.0) return VG_MACRO_INVALID;
+   const double mid=bid+(ask-bid)*0.5;
+   if(!VGValidNumber(mid)) return VG_MACRO_INVALID;
+   if(mid==macro.value) return VG_MACRO_NEUTRAL;
+   return (direction==VG_BUY ? mid>macro.value : mid<macro.value) ? VG_MACRO_ALIGNED : VG_MACRO_OPPOSITE;
+  }
+bool VGAdaptiveAdditionPermission(const VG_MACRO_RELATION relation,const bool allowed)
+  { return allowed && (relation==VG_MACRO_ALIGNED || relation==VG_MACRO_OPPOSITE); }
+
+// Closed-data decisions cannot be carried across an unprocessed new M1 bar.
+// A changed executable quote also requires a fresh crossing as before.
+bool VGAdditionQuoteCurrent(const MqlTick &decision,const MqlTick &fresh)
+  {
+   return decision.time>0 && fresh.time>=decision.time && decision.time_msc>0 &&
+          fresh.time_msc>=decision.time_msc && VGValidQuote(fresh.bid,fresh.ask) && fresh.bid>0.0 && fresh.ask>0.0 &&
+          fresh.bid==decision.bid && fresh.ask==decision.ask &&
+          VGAnchor(fresh.time,PERIOD_M1)==VGAnchor(decision.time,PERIOD_M1);
+  }
+
 // Returns the deepest crossed eligible reference; no synthetic/backfill order.
 class CVGExtendedSignals
   {
@@ -161,7 +187,7 @@ public:
    CVGExtendedSignals(void) { Reset(); }
    void Reset(void) { m_ready=false; m_previous=0.0; m_direction=VG_NEUTRAL; m_mask=0; ZeroMemory(m_ladder); }
    void Evaluate(const double bid,const double ask,const VGVWAPSnapshot &macro,
-                 const VGExtendedLadder &ladder,const bool allowed,VGEntrySignal &out)
+                 const VGExtendedLadder &ladder,const bool allowed,VGEntrySignal &out,const int blocked_mask=0)
      {
       out.direction=VG_NEUTRAL; out.pivot_index=-1; out.pivot=EMPTY_VALUE;
       out.quote=EMPTY_VALUE; out.reason="ENTRY GATE CLOSED";
@@ -169,8 +195,9 @@ public:
          bid<=0.0 || ask<=0.0 || !ladder.classified) { Reset(); return; }
       const double midpoint=bid+(ask-bid)*0.5;
       const VG_DIRECTION dir=midpoint>macro.value ? VG_BUY : (midpoint<macro.value ? VG_SELL : VG_NEUTRAL);
-      const int mask=VGExtendedEligibleMask(ladder,dir);
-      if(mask==0) { Reset(); return; }
+      const int eligible=VGExtendedEligibleMask(ladder,dir);
+      const int mask=eligible&~blocked_mask;
+      if(mask==0) { if(eligible!=0) out.reason="STRUCTURAL MEMORY: ENTRY BLOCKED"; Reset(); return; }
       const double quote=dir==VG_BUY ? ask : bid;
       bool same=m_ready && m_direction==dir && m_mask==mask && m_ladder.period==ladder.period &&
                 m_ladder.source==ladder.source && m_ladder.count==ladder.count;
@@ -184,7 +211,12 @@ public:
               { chosen=i; if(dir==VG_BUY) break; }
          if(chosen>=0)
            { out.direction=dir; out.pivot_index=chosen; out.pivot=ladder.prices[chosen]; out.quote=quote; out.reason="FRESH CROSS"; }
-         else out.reason="NO FRESH CROSS";
+         else
+           {
+            out.reason="NO FRESH CROSS";
+            for(int i=0;i<ladder.count;i++) if((eligible&blocked_mask&(1<<i))!=0 && VGAdverseCross(dir,m_previous,quote,ladder.prices[i]))
+              { out.reason="STRUCTURAL MEMORY: CROSS BLOCKED"; break; }
+           }
         }
       else out.reason="CROSSING BASELINE RESET";
       m_ready=true; m_previous=quote; m_direction=dir; m_mask=mask; m_ladder=ladder;

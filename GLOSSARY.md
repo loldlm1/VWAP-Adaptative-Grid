@@ -114,3 +114,10 @@
 - **Preset normalization:** explicit conversion of a known preset into the supported public configuration, reporting retired fields and requiring confirmation for behavior-changing defaults or unsupported custom triplets. Not an assurance of strategy equivalence.
 
 - **Selected fill ratio**: distinct confirmed filled levels divided by selected mask cardinality (`planned_entries`), not structural depth (`planned_depth`). Historical close `planned` / `fill_ratio` retain depth semantics. Unknown historical cardinality is not assumed to be depth.
+
+## A03 structural memory
+
+- **Disarmed Structural Corridor**: directional interval from original frozen hard invalidation (included) to the next distinct favorable real reference (excluded), created only for an attributed reconciled structural loss.
+- **Rearm reference (R)**: first favorable real price from the full frozen ladder relative to original initial reference E. Rearm requires a valid later executable exit-side observation and durable release, not a timer or new ladder.
+- **Closure handoff**: durable transition from fully reconciled frozen basket to flat state and committed origin memory, before admission or reservation release.
+- **Macro relation**: aligned, opposite, neutral or invalid relative to a frozen basket. For ADAPTIVE_17 additions, valid opposite and aligned are eligible only under NORMAL directional Micro and the remaining frozen-plan gates.
