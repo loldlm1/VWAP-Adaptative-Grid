@@ -1135,13 +1135,28 @@ void StructuralClosureScenarios()
          VGDisarmDecision(true,false,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_UNRESOLVED &&
          VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_UNKNOWN)==VG_DISARM_UNRESOLVED,
          "Partial, unknown ledger and unresolved attribution cannot release admission");
-   Check(VGStopAttribution(90.0,90.0,0.1,true)==VG_STRUCTURAL_SL &&
-         VGStopAttribution(105.0,90.0,0.1,true)==VG_STRUCTURAL_OTHER &&
-         VGStopAttribution(90.0,90.0,0.1,false)==VG_STRUCTURAL_UNKNOWN,
-         "Only verified original hard SL qualifies, not favorable trailing or generic SL reason");
-   Check(VGStopAttribution(0.0,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN &&
-         VGStopAttribution(EMPTY_VALUE,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN,
+   VGClosureDeal facts; ZeroMemory(facts); facts.reason=DEAL_REASON_SL; facts.stop=90.0;
+   Check(VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_SL &&
+         VGStopAttribution(facts,90.0,0.1,false)==VG_STRUCTURAL_UNKNOWN,
+         "Verified owned exit deal, not generic SL or unverified ownership, establishes the original hard SL");
+   facts.stop=105.0;
+   Check(VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_OTHER,
+         "A verified different stop does not qualify as hard structural invalidation");
+   facts.stop=0.0;
+   const bool missing=VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN;
+   facts.stop=EMPTY_VALUE;
+   Check(missing && VGStopAttribution(facts,90.0,0.1,true)==VG_STRUCTURAL_UNKNOWN,
          "Missing SL evidence is not structural attribution");
+   // Synthetic symmetric stop-deal regressions with three-decimal prices and no order metadata.
+   facts.stop=90.747; facts.order=0;
+   Check(VGDisarmDecision(true,true,-4.25,VGStopAttribution(facts,90.747,0.001,true))==VG_DISARM_REQUIRED,
+         "BUY hard SL exit qualifies even without a second historical order record");
+   facts.stop=110.352;
+   Check(VGDisarmDecision(true,true,-4.75,VGStopAttribution(facts,110.352,0.001,true))==VG_DISARM_REQUIRED,
+         "SELL hard SL exit qualifies even without a second historical order record");
+   facts.reason=DEAL_REASON_EXPERT;
+   Check(VGStopAttribution(facts,110.352,0.001,true)==VG_STRUCTURAL_UNKNOWN,
+         "An expert close requires separate linked intent; matching stop alone cannot disarm");
   }
 
 void AdaptiveAdditionGateScenarios()

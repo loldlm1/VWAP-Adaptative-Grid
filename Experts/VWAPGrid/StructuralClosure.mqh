@@ -9,19 +9,24 @@ VG_DISARM_DECISION VGDisarmDecision(const bool flat,const bool ledger_known,cons
    if(net>=0.0 || cause==VG_STRUCTURAL_OTHER) return VG_DISARM_SKIP;
    return cause==VG_STRUCTURAL_SL || cause==VG_STRUCTURAL_INTENT ? VG_DISARM_REQUIRED : VG_DISARM_UNRESOLVED;
   }
-VG_STRUCTURAL_CAUSE VGStopAttribution(const double sl,const double hard,const double tick,const bool confirmed_sl_order)
-  {
-   if(!confirmed_sl_order || !VGValidNumber(sl) || !VGValidNumber(hard) || !VGValidNumber(tick) ||
-      sl<=0.0 || hard<=0.0 || tick<=0.0 || sl/tick>9e15 || hard/tick>9e15) return VG_STRUCTURAL_UNKNOWN;
-   return MathRound(sl/tick)==MathRound(hard/tick) ? VG_STRUCTURAL_SL : VG_STRUCTURAL_OTHER;
-  }
-
 struct VGClosureDeal
   {
    ulong order;
    long reason,time_ms;
    double stop;
   };
+
+// DEAL_REASON_SL and DEAL_SL on a checked owned exit deal establish the
+// activated stop at closure. Do not require a second historical order lookup.
+VG_STRUCTURAL_CAUSE VGStopAttribution(const VGClosureDeal &facts,const double hard,const double tick,
+                                      const bool verified_owned_exit)
+  {
+   const double sl=facts.stop;
+   if(!verified_owned_exit || facts.reason!=DEAL_REASON_SL ||
+      !VGValidNumber(sl) || !VGValidNumber(hard) || !VGValidNumber(tick) ||
+      sl<=0.0 || hard<=0.0 || tick<=0.0 || sl/tick>9e15 || hard/tick>9e15) return VG_STRUCTURAL_UNKNOWN;
+   return MathRound(sl/tick)==MathRound(hard/tick) ? VG_STRUCTURAL_SL : VG_STRUCTURAL_OTHER;
+  }
 
 // Read checked exit facts only. Non-price account records are not exit evidence.
 bool VGReadClosureDeal(const ulong deal,const ulong member,const string symbol,bool &is_exit,VGClosureDeal &out)
@@ -37,11 +42,21 @@ bool VGReadClosureDeal(const ulong deal,const ulong member,const string symbol,b
    if(!HistoryDealGetInteger(deal,DEAL_POSITION_ID,position) || (ulong)position!=member ||
       !HistoryDealGetString(deal,DEAL_SYMBOL,deal_symbol) || deal_symbol!=symbol ||
       !HistoryDealGetDouble(deal,DEAL_VOLUME,volume) || !VGValidNumber(volume) || volume<=0.0 ||
-      !HistoryDealGetInteger(deal,DEAL_ORDER,order) || order<=0 ||
       !HistoryDealGetInteger(deal,DEAL_REASON,out.reason) ||
       !HistoryDealGetInteger(deal,DEAL_TIME_MSC,out.time_ms) || out.time_ms<=0) return false;
-   out.order=(ulong)order; out.stop=EMPTY_VALUE;
-   if(out.reason==DEAL_REASON_SL && !HistoryDealGetDouble(deal,DEAL_SL,out.stop)) return false;
+   out.stop=EMPTY_VALUE;
+   if(out.reason==DEAL_REASON_SL)
+     {
+      if(!HistoryDealGetDouble(deal,DEAL_SL,out.stop)) return false;
+      // A server SL deal is authoritative even if order metadata is unavailable.
+      if(HistoryDealGetInteger(deal,DEAL_ORDER,order) && order>0) out.order=(ulong)order;
+     }
+   else
+     {
+      // Preserve the strict order linkage for EA-close attribution and other exits.
+      if(!HistoryDealGetInteger(deal,DEAL_ORDER,order) || order<=0) return false;
+      out.order=(ulong)order;
+     }
    is_exit=true; return true;
   }
 
@@ -110,8 +125,7 @@ VG_STRUCTURAL_CAUSE VGClassifyStructuralClosure(const VGBasketRecord &record,con
          seen=true;
          if(facts.reason==DEAL_REASON_SL)
            {
-            const VG_STRUCTURAL_CAUSE cause=VGStopAttribution(facts.stop,VGInvalidation(record.plan),record.extended.tick_size,
-                  VGClosureOrder(facts.order,member,symbol,ORDER_REASON_SL));
+            const VG_STRUCTURAL_CAUSE cause=VGStopAttribution(facts,VGInvalidation(record.plan),record.extended.tick_size,true);
             if(cause==VG_STRUCTURAL_SL) return cause;
             if(cause==VG_STRUCTURAL_UNKNOWN) unknown=true;
            }
