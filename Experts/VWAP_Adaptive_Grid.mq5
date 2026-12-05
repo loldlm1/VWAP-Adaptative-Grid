@@ -331,5 +331,5 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
 
 void OnChartEvent(const int id,const long &lparam,const double &dparam,const string &sparam)
   {
-   g_dashboard.Event(id,sparam);
+   g_dashboard.Event(id,lparam,dparam,sparam);
   }

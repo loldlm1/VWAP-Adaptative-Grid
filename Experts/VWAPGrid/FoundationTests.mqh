@@ -1557,10 +1557,13 @@ void OperationalStateScenarios()
          "Display clears stale active warning when flat but retains actionable flat rejection");
   }
 
+#include "DashboardLayoutScenarios.mqh"
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
    ProfileResolutionScenarios();
+   DashboardLayoutScenarios();
    ExtendedGeometryScenarios();
    StructuralMemoryScenarios();
    StructuralStoreScenarios();
