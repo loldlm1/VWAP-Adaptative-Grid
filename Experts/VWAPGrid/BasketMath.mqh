@@ -70,16 +70,14 @@ bool VGParseCostEvidence(const string line,VGCostEvidence &out)
    return true;
   }
 
-bool VGCostEvidenceRate(const VGCostEvidence &e,const string symbol,const string server,
-                        const string currency,const datetime now,double &rate)
+bool VGCostEvidenceRates(const VGCostEvidence &e,const string symbol,const string server,
+                         const string currency,const datetime now,double &entry,double &exit_rate)
   {
-   rate=EMPTY_VALUE;
+   entry=EMPTY_VALUE; exit_rate=EMPTY_VALUE;
    if(e.symbol!=symbol || e.server!=server || e.currency!=currency || e.source=="" ||
       e.as_of<=0 || e.as_of>e.from || now<e.from || now>=e.until || now<e.as_of ||
       !VGValidNumber(e.entry_rate) || !VGValidNumber(e.exit_rate) || e.entry_rate<0.0 || e.exit_rate<0.0) return false;
-   // Existing projection seam uses one rate per side; use the larger of the
-   // two supplied rates conservatively, without adding an arbitrary buffer.
-   rate=MathMax(e.entry_rate,e.exit_rate);
+   entry=e.entry_rate; exit_rate=e.exit_rate;
    return true;
   }
 
@@ -95,31 +93,71 @@ bool VGReadTesterCostEvidence(VGCostEvidence &out)
    return valid;
   }
 
-// Use only deal information at or before the decision time. Require actual
-// observed entry AND exit charges, including explicitly recorded zeroes.
-bool VGEstimateCost17(const string symbol,const datetime now,double &per_lot)
+// Observed entry and exit charges are independent; paid entry costs live in
+// the actual ledger. Use the maximum recent per-lot charge on each side so
+// newer higher charges are not diluted by the average of older deals.
+struct VGCostObservations
   {
-   per_lot=EMPTY_VALUE;
-   if(now<=0 || !HistorySelect(now-90*86400,now)) return false;
-   double volume[2],cost[2]; int samples[2];
-   ArrayInitialize(volume,0.0); ArrayInitialize(cost,0.0); ArrayInitialize(samples,0);
-   for(int i=HistoryDealsTotal()-1;i>=0 && (samples[0]<100 || samples[1]<100);i--)
+   int entry_samples,exit_samples;
+   double entry_rate,exit_rate;
+  };
+
+bool VGObserveCost(VGCostObservations &obs,const bool entry,const double volume,
+                   const double commission,const double fee)
+  {
+   if(!VGValidNumber(volume) || volume<=0.0 || !VGValidNumber(commission) || !VGValidNumber(fee)) return false;
+   const double rate=(MathMax(0.0,-commission)+MathMax(0.0,-fee))/volume;
+   if(!VGValidNumber(rate)) return false;
+   if(entry) { obs.entry_samples++; obs.entry_rate=MathMax(obs.entry_rate,rate); }
+   else { obs.exit_samples++; obs.exit_rate=MathMax(obs.exit_rate,rate); }
+   return true;
+  }
+
+// False means unavailable/invalid history, not merely no observations.
+// A successful empty query is sufficient for explicitly provisional bootstrap.
+bool VGReadCostObservations(const string symbol,const datetime now,VGCostObservations &obs)
+  {
+   ZeroMemory(obs);
+   if(now<=0 || !HistorySelect((datetime)MathMax(0.0,(double)now-90.0*86400.0),now)) return false;
+   for(int i=HistoryDealsTotal()-1;i>=0 && (obs.entry_samples<100 || obs.exit_samples<100);i--)
      {
       const ulong deal=HistoryDealGetTicket(i);
-      if(deal==0 || HistoryDealGetString(deal,DEAL_SYMBOL)!=symbol || HistoryDealGetInteger(deal,DEAL_TIME)>now) continue;
-      const long type=HistoryDealGetInteger(deal,DEAL_TYPE),entry=HistoryDealGetInteger(deal,DEAL_ENTRY);
+      string deal_symbol;
+      if(deal==0 || !HistoryDealGetString(deal,DEAL_SYMBOL,deal_symbol)) return false;
+      if(deal_symbol!=symbol) continue;
+      long type,entry,time;
+      if(!HistoryDealGetInteger(deal,DEAL_TYPE,type) || !HistoryDealGetInteger(deal,DEAL_TIME,time)) return false;
+      if(time>now) continue;
       if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL) continue;
-      const int side=entry==DEAL_ENTRY_IN ? 0 : (entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY ? 1 : -1);
-      if(side<0 || samples[side]>=100) continue;
+      if(!HistoryDealGetInteger(deal,DEAL_ENTRY,entry)) return false;
+      const bool incoming=(entry==DEAL_ENTRY_IN);
+      if(!incoming && entry!=DEAL_ENTRY_OUT && entry!=DEAL_ENTRY_OUT_BY) return false;
+      if((incoming ? obs.entry_samples : obs.exit_samples)>=100) continue;
       double v,commission,fee;
       if(!HistoryDealGetDouble(deal,DEAL_VOLUME,v) || !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) ||
-         !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !VGValidNumber(v) || v<=0.0 ||
-         !VGValidNumber(commission) || !VGValidNumber(fee)) return false;
-      volume[side]+=v; cost[side]+=MathMax(0.0,-commission)+MathMax(0.0,-fee); samples[side]++;
+         !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !VGObserveCost(obs,incoming,v,commission,fee)) return false;
      }
-   if(volume[0]<=0.0 || volume[1]<=0.0) return false;
-   per_lot=MathMax(cost[0]/volume[0],cost[1]/volume[1]);
-   return VGValidNumber(per_lot) && per_lot>=0.0;
+   return true;
+  }
+
+void VGResolveCostModel(const bool history_valid,const VGCostObservations &obs,const bool tariff,
+                        const double tariff_entry,const double tariff_exit,double &entry,double &exit_rate,
+                        VG_COST_QUALITY &quality,string &source)
+  {
+   entry=0.0; exit_rate=0.0; quality=VG_COST_UNAVAILABLE; source="INVALID_HISTORY";
+   if(!history_valid || obs.entry_samples<0 || obs.exit_samples<0 ||
+      !VGValidNumber(obs.entry_rate) || !VGValidNumber(obs.exit_rate) || obs.entry_rate<0.0 || obs.exit_rate<0.0) return;
+   const bool has_entry=obs.entry_samples>0,has_exit=obs.exit_samples>0;
+   if(tariff && (!VGValidNumber(tariff_entry) || !VGValidNumber(tariff_exit) || tariff_entry<0.0 || tariff_exit<0.0))
+     { source="INVALID_TARIFF"; return; }
+   entry=has_entry ? obs.entry_rate : (has_exit ? obs.exit_rate : 0.0);
+   exit_rate=has_exit ? obs.exit_rate : (has_entry ? obs.entry_rate : 0.0);
+   quality=(has_entry && has_exit ? VG_COST_KNOWN : VG_COST_PROVISIONAL);
+   source=(has_entry && has_exit ? "TWO_SIDED_HISTORY" : (has_entry || has_exit ? "ONE_SIDED_HISTORY" : "NO_OBSERVATIONS"));
+   if(tariff)
+     { entry=MathMax(entry,tariff_entry); exit_rate=MathMax(exit_rate,tariff_exit); source+="_AND_TESTER_EVIDENCE"; }
+   if(!VGValidNumber(entry+exit_rate))
+     { entry=0.0; exit_rate=0.0; quality=VG_COST_UNAVAILABLE; source="INVALID_RATES"; }
   }
 
 // Historical observations are a cost estimate, not a guarantee of exit fees.
@@ -147,6 +185,19 @@ bool VGEstimateCost(const string symbol,const datetime now,double &per_lot)
    return VGValidNumber(per_lot);
   }
 
+// A failed deal property read must not masquerade as an observed zero.
+bool VGReadDealNet(const ulong deal,double &net)
+  {
+   net=0.0;
+   double profit,swap,commission,fee;
+   if(deal==0 || !HistoryDealGetDouble(deal,DEAL_PROFIT,profit) ||
+      !HistoryDealGetDouble(deal,DEAL_SWAP,swap) || !HistoryDealGetDouble(deal,DEAL_COMMISSION,commission) ||
+      !HistoryDealGetDouble(deal,DEAL_FEE,fee) || !VGValidNumber(profit) || !VGValidNumber(swap) ||
+      !VGValidNumber(commission) || !VGValidNumber(fee)) return false;
+   net=profit+swap+commission+fee;
+   return VGValidNumber(net);
+  }
+
 bool VGPositionDealNet(const ulong identifier,double &net)
   {
    net=0.0;
@@ -154,9 +205,9 @@ bool VGPositionDealNet(const ulong identifier,double &net)
    for(int i=0;i<HistoryDealsTotal();i++)
      {
       const ulong deal=HistoryDealGetTicket(i);
-      if(deal==0) return false;
-      net+=HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_SWAP)+
-           HistoryDealGetDouble(deal,DEAL_COMMISSION)+HistoryDealGetDouble(deal,DEAL_FEE);
+      double deal_net;
+      if(!VGReadDealNet(deal,deal_net)) return false;
+      net+=deal_net;
      }
    return VGValidNumber(net);
   }
@@ -188,13 +239,15 @@ bool VGPositionLedger(const ulong identifier,double &net,double &remaining,bool 
    for(int i=0;i<HistoryDealsTotal();i++)
      {
       const ulong deal=HistoryDealGetTicket(i);
-      if(deal==0) return false;
-      net+=HistoryDealGetDouble(deal,DEAL_PROFIT)+HistoryDealGetDouble(deal,DEAL_SWAP)+
-           HistoryDealGetDouble(deal,DEAL_COMMISSION)+HistoryDealGetDouble(deal,DEAL_FEE);
-      const long kind=HistoryDealGetInteger(deal,DEAL_TYPE);
+      double deal_net;
+      if(!VGReadDealNet(deal,deal_net)) return false;
+      net+=deal_net;
+      long kind,entry;
+      if(!HistoryDealGetInteger(deal,DEAL_TYPE,kind)) return false;
       if(kind!=DEAL_TYPE_BUY && kind!=DEAL_TYPE_SELL) continue;
-      const double v=HistoryDealGetDouble(deal,DEAL_VOLUME);
-      const long entry=HistoryDealGetInteger(deal,DEAL_ENTRY);
+      double v;
+      if(!HistoryDealGetDouble(deal,DEAL_VOLUME,v) || !VGValidNumber(v) || v<=0.0 ||
+         !HistoryDealGetInteger(deal,DEAL_ENTRY,entry)) return false;
       if(entry==DEAL_ENTRY_IN) { remaining+=v; entry_seen=true; }
       else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)
         { remaining-=v; has_exit=true; }

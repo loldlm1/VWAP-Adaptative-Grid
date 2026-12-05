@@ -98,3 +98,8 @@ Owner-approved optional diagnostics, without changing trading rules. See [resear
 ## v0.5.0 superseding contract
 
 Story #46 and [ADAPTIVE_17](adaptive-17.md) supersede earlier default, ladder, entry, sizing, exit and research policies where explicitly changed. Legacy algorithms remain as specified, with #58 simplifying the new-basket public configuration to fourteen grouped inputs, two profiles and internal legacy defaults. The earlier input table is historical, not the current v0.5.0 interface. See the current input contract. No economic superiority claim follows from implementation.
+
+
+### ADAPTIVE_17 cost amendment (#59)
+
+The [current adaptive cost contract](adaptive-17.md#cost-evidence-and-cold-start-tester) supersedes the original two-sided cost-evidence entry gate: a successful empty or one-sided commission history permits a provisional minimum-volume singleton, not an unrestricted grid. Observed entry/exit estimates are independent; paid costs enter the ledger once. Hard protection, risk/ownership/margin checks and legacy valid-data behavior remain unchanged. No broker-specific preset, new input or calibration order.

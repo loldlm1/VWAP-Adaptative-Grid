@@ -69,3 +69,8 @@ For new RECOVERY_EFFICIENT baskets, the existing COVERAGE_FIRST rule and true mu
 ## Schema 5 — Story #46
 
 The [new-engine contract](adaptive-17.md) describes the retained envelope, semantic ladder snapshots, search accounting and cost provenance. The streaming analyzer validates reported structure and reconciled closed ledger, not the completeness of economic evidence or actual equity drawdown. A native report, exact settings and untouched history remain necessary. No mandatory older-engine economic runs.
+
+
+### #59 additive cost model and search scope (schema 5)
+
+New ADAPTIVE_17 `COST_MODEL` records add `entry_per_lot`, `exit_per_lot`, `entry_samples`, `exit_samples`. Source distinguishes NO_OBSERVATIONS, ONE_SIDED_HISTORY, TWO_SIDED_HISTORY (optional _AND_TESTER_EVIDENCE suffix) and invalid history/rates; only two-sided observations imply KNOWN. No observations with no tariff means explicitly provisional zero additional fees. NA is unavailable, not zero. `per_side_lot` is retained when the rates are identical, otherwise NA rather than implying symmetric costs; `as_of` is only the applied optional tariff's validity provenance. `RISK_OVERRUN` adds separate side rates for the extended engine. `ADAPTIVE17_SEARCH_START` and `ADAPTIVE17_SEARCH` add `scope=BOOTSTRAP_SINGLETON|FULL`. Complete bootstrap search covers only its one permitted mask (1); it is not full universe coverage. `GEOMETRY_SELECTED` reason COST_BOOTSTRAP_SINGLETON identifies the frozen singleton; subsequent FULL searches use the existing complete frontier contract. The analyzer accepts historical records without additive fields and rejects impossible cost quality/scope or bootstrap multi-frontier. It cannot certify actual fees not represented in deal history.

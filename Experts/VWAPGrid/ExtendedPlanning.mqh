@@ -125,10 +125,11 @@ bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &con
    for(int i=0;i<=adverse;i++) if((absolute&(1<<(start-dir*i)))!=0) eligible|=1<<i;
    // Enumerate the finite opportunity universe, including masks that will
    // be structurally rejected because no distinct invalidation remains.
-   const int limit=1<<(adverse+1);
+   const int limit=context.cost_bootstrap ? 2 : 1<<(adverse+1);
    for(int mask=1;mask<limit;mask+=2)
       if((mask&~eligible)==0 && VGCountLevels(mask)<=config.max_grid_entries) report.expected++;
    VGPlanningContext c=context; c.geometry_sigma=ladder.sigma;
+   if(c.cost_bootstrap) c.base=c.minimum;
    VGPlanResult singleton; ZeroMemory(singleton); bool single=false;
    for(int mask=1;mask<limit;mask+=2)
      {

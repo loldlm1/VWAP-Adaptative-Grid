@@ -20,7 +20,8 @@ struct VGPlanningContext
    double base,minimum,maximum,step,cost,ledger,free_margin,account_volume,volume_limit,tick_size;
    int executed,live_count,fixed_max,recovery_offset;
    bool costs_known,ledger_known;
-   bool adaptive17;
+   bool adaptive17,cost_bootstrap;
+   double entry_cost; // Only ADAPTIVE_17; legacy retains symmetric cost.
    double geometry_sigma; // Frozen unscaled planning observation; unused by legacy controls.
    VGExposure live[VG_MAX_MEMBERS];
   };
@@ -61,11 +62,15 @@ struct VGScenario
    double volumes[VG_MAX_PIVOTS],entries[VG_MAX_PIVOTS];
   };
 
+double VGFutureLegCost(const VGPlanningContext &c)
+  { return c.adaptive17 ? c.entry_cost+c.cost : 2.0*c.cost; }
+
 bool VGPlanningNet(CVGPlanningMarket &market,const VGPlanningContext &c,const VG_DIRECTION dir,
                    const VGScenario &s,const double quote,double &net)
   {
    net=c.ledger;
    if(!c.ledger_known || !VGValidNumber(net) || !VGValidNumber(c.cost) || c.cost<0.0 ||
+      (c.adaptive17 && (!VGValidNumber(c.entry_cost) || c.entry_cost<0.0 || !VGValidNumber(VGFutureLegCost(c)))) ||
       !VGValidNumber(quote) || c.live_count<0 || c.live_count>VG_MAX_MEMBERS ||
       s.count<0 || s.count>VG_MAX_PIVOTS) return false;
    for(int i=0;i<c.live_count;i++)
@@ -80,7 +85,7 @@ bool VGPlanningNet(CVGPlanningMarket &market,const VGPlanningContext &c,const VG
      {
       double p;
       if(!market.Profit(dir,s.volumes[i],s.entries[i],quote,p) || !VGValidNumber(p)) return false;
-      net+=p-2.0*c.cost*s.volumes[i];
+      net+=p-VGFutureLegCost(c)*s.volumes[i];
      }
    return VGValidNumber(net);
   }
@@ -161,12 +166,12 @@ bool VGPlanningNode(CVGPlanningMarket &market,const VGPlanningContext &c,const V
       if(!VGPlanningNet(market,c,plan.direction,s,target,existing) ||
          !market.Profit(plan.direction,c.base,entry,target,gross) || !VGValidNumber(gross))
          return VGPlanningFail(out,VG_PLAN_INVALID,"RECOVERY_PROJECTION_FAILED");
-      const double gain=gross/c.base-2.0*c.cost;
+      const double gain=gross/c.base-VGFutureLegCost(c);
       if(!VGRecoveryVolume(existing,gain,c.base,c.minimum,c.maximum,c.step,volume))
          return VGPlanningFail(out,VG_PLAN_CONSTRAINT,"RECOVERY_VOLUME_INVALID");
       if(!market.Profit(plan.direction,volume,entry,target,gross) || !VGValidNumber(gross))
          return VGPlanningFail(out,VG_PLAN_INVALID,"RECOVERY_PROJECTION_FAILED");
-      if(existing+gross-2.0*c.cost*volume<-1e-8)
+      if(existing+gross-VGFutureLegCost(c)*volume<-1e-8)
          return VGPlanningFail(out,VG_PLAN_CONSTRAINT,"ROUNDED_TARGET_NOT_RECOVERED");
      }
    if(s.count==0) out.next_volume=volume;
@@ -235,7 +240,8 @@ bool VGEvaluatePlan(CVGPlanningMarket &market,const VGPlanningContext &c,const V
   {
    ZeroMemory(out); out.plan=plan; out.rbr=0.0; out.coverage=EMPTY_VALUE; out.nsc=EMPTY_VALUE; out.ase=EMPTY_VALUE;
    if(!VGValidGeometry(plan) || (!c.adaptive17 && plan.depth>7) ||
-      (c.adaptive17 && (VGPlannedCount(plan)>8 || !c.costs_known || budget<=0.0)) || !VGLevelSelected(plan,first_level) ||
+      (c.adaptive17 && (VGPlannedCount(plan)>8 || !c.costs_known || budget<=0.0 ||
+         (c.cost_bootstrap && (first_level!=1 || VGPlanMask(plan)!=1 || MathAbs(c.base-c.minimum)>1e-9)))) || !VGLevelSelected(plan,first_level) ||
       plan.ladder.count<2 || plan.ladder.count>VG_MAX_PIVOTS ||
       (plan.direction!=VG_BUY && plan.direction!=VG_SELL) ||
       plan.invalidation_index<0 || plan.invalidation_index>=plan.ladder.count ||

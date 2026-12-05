@@ -45,7 +45,9 @@ private:
    string m_symbol,m_path,m_status;
    int m_lock;
    bool m_tester,m_dirty,m_cost_known,m_net_known,m_io_ok;
-   double m_cost,m_deal_net,m_base,m_min,m_max,m_step;
+   double m_cost,m_entry_cost,m_deal_net,m_base,m_min,m_max,m_step;
+   bool m_cost_history_dirty,m_tariff_applied;
+   int m_cost_entry_samples,m_cost_exit_samples;
    VG_COST_QUALITY m_cost_quality;
    VGCostEvidence m_cost_evidence;
    bool m_have_cost_evidence;
@@ -268,42 +270,64 @@ private:
    bool CostUsable()
      { return ExtendedPolicy() ? m_cost_quality!=VG_COST_UNAVAILABLE : m_cost_known; }
 
+   double FutureLegCost()
+     { return ExtendedPolicy() ? m_entry_cost+m_cost : 2.0*m_cost; }
+
+   void EmitCostModel()
+     {
+      if(!vg_research.Enabled()) return;
+      if(!ExtendedPolicy())
+        {
+         vg_research.Event("COST_MODEL",m_record.identity,0,
+            "quality="+EnumToString(m_cost_quality)+";source="+m_cost_model_source+
+            ";per_side_lot="+VGRNum(CostUsable() ? m_cost : EMPTY_VALUE)+
+            ";as_of="+(m_have_cost_evidence ? IntegerToString((long)m_cost_evidence.as_of) : "NA"));
+         return;
+        }
+      vg_research.Event("COST_MODEL",m_record.identity,0,
+         "quality="+EnumToString(m_cost_quality)+";source="+m_cost_model_source+
+         ";per_side_lot="+VGRNum(CostUsable() && m_entry_cost==m_cost ? m_cost : EMPTY_VALUE)+
+         ";entry_per_lot="+VGRNum(CostUsable() ? m_entry_cost : EMPTY_VALUE)+
+         ";exit_per_lot="+VGRNum(CostUsable() ? m_cost : EMPTY_VALUE)+
+         ";entry_samples="+(m_cost_entry_samples>=0 ? IntegerToString(m_cost_entry_samples) : "NA")+
+         ";exit_samples="+(m_cost_exit_samples>=0 ? IntegerToString(m_cost_exit_samples) : "NA")+
+         ";as_of="+(m_tariff_applied ? IntegerToString((long)m_cost_evidence.as_of) : "NA"));
+     }
+
    void RefreshCostModel(const datetime now)
      {
+      m_cost_history_dirty=false;
       // Do not change the legacy history-only estimate contract.
       if(!ExtendedPolicy())
         {
          double estimate;
          if(VGEstimateCost(m_symbol,now,estimate)) { m_cost=estimate; m_cost_known=true; }
+         m_entry_cost=m_cost;
          m_cost_quality=m_cost_known ? VG_COST_KNOWN : VG_COST_PROVISIONAL;
          return;
         }
       const VG_COST_QUALITY prior=m_cost_quality;
-      const double previous=m_cost;
+      const double previous=m_cost,previous_entry=m_entry_cost;
       const string old_source=m_cost_model_source;
-      double estimate;
-      m_cost_quality=VG_COST_UNAVAILABLE; m_cost_model_source="UNAVAILABLE"; m_cost=0.0;
-      if(VGEstimateCost17(m_symbol,now,estimate))
-        { m_cost=estimate; m_cost_quality=VG_COST_KNOWN; m_cost_model_source="TWO_SIDED_HISTORY"; }
-      // In Tester, an explicitly supplied schedule also establishes a floor
-      // for modeled charges. Never label that schedule alone as observed.
-      if(m_have_cost_evidence && VGCostEvidenceRate(m_cost_evidence,m_symbol,AccountInfoString(ACCOUNT_SERVER),
-                                                   AccountInfoString(ACCOUNT_CURRENCY),now,estimate))
-        {
-         m_cost=MathMax(m_cost,estimate);
-         if(m_cost_quality==VG_COST_UNAVAILABLE) m_cost_quality=VG_COST_PROVISIONAL;
-         m_cost_model_source=(m_cost_quality==VG_COST_KNOWN ? "HISTORY_AND_TESTER_EVIDENCE" : "TESTER_EVIDENCE");
-        }
+      const int previous_entries=m_cost_entry_samples,previous_exits=m_cost_exit_samples;
+      VGCostObservations obs;
+      const bool valid=VGReadCostObservations(m_symbol,now,obs);
+      double tariff_entry=0.0,tariff_exit=0.0;
+      m_tariff_applied=valid && m_have_cost_evidence && VGCostEvidenceRates(m_cost_evidence,m_symbol,
+         AccountInfoString(ACCOUNT_SERVER),AccountInfoString(ACCOUNT_CURRENCY),now,tariff_entry,tariff_exit);
+      VGResolveCostModel(valid,obs,m_tariff_applied,tariff_entry,tariff_exit,
+                        m_entry_cost,m_cost,m_cost_quality,m_cost_model_source);
+      m_cost_entry_samples=valid ? obs.entry_samples : -1;
+      m_cost_exit_samples=valid ? obs.exit_samples : -1;
       m_cost_known=m_cost_quality==VG_COST_KNOWN;
       m_last_cost_model=now;
-      if(prior!=m_cost_quality || previous!=m_cost || old_source!=m_cost_model_source)
+      if(prior!=m_cost_quality || previous!=m_cost || previous_entry!=m_entry_cost || old_source!=m_cost_model_source)
         {
          m_add_baseline=false;
-         if(vg_research.Enabled()) vg_research.Event("COST_MODEL",m_record.identity,0,
-            "quality="+EnumToString(m_cost_quality)+";source="+m_cost_model_source+
-            ";per_side_lot="+VGRNum(CostUsable() ? m_cost : EMPTY_VALUE)+
-            ";as_of="+(m_have_cost_evidence ? IntegerToString((long)m_cost_evidence.as_of) : "NA"));
+         m_remaining_stale=true;
         }
+      if(prior!=m_cost_quality || previous!=m_cost || previous_entry!=m_entry_cost || old_source!=m_cost_model_source ||
+         previous_entries!=m_cost_entry_samples || previous_exits!=m_cost_exit_samples) EmitCostModel();
      }
 
    void RefreshCosts()
@@ -318,6 +342,7 @@ private:
             MathAbs(remaining-m_record.volumes[i])>1e-8) m_net_known=false;
          else m_deal_net+=net;
         }
+      m_net_known=m_net_known && VGValidNumber(m_deal_net);
       m_dirty=!m_net_known;
      }
 
@@ -337,7 +362,7 @@ private:
          double gross;
          if(!VGProjectedProfit(m_symbol,m_record.plan.direction,extra_volume,extra_price,exit_price,gross))
             return false;
-         net+=gross-extra_volume*2.0*m_cost;
+         net+=gross-extra_volume*FutureLegCost();
         }
       return VGValidNumber(net);
      }
@@ -540,7 +565,7 @@ private:
          double gross;
          if(!VGProjectedProfit(m_symbol,direction,volumes[i],entries[i],exit_price,gross))
             return false;
-         net+=gross-2.0*m_cost*volumes[i];
+         net+=gross-FutureLegCost()*volumes[i];
         }
       return VGValidNumber(net);
      }
@@ -585,13 +610,19 @@ private:
      {
       ZeroMemory(c);
       c.tick=tick; c.base=m_base; c.minimum=m_min; c.maximum=m_max; c.step=m_step;
-      c.cost=m_cost; c.costs_known=CostUsable();
+      c.cost=m_cost; c.entry_cost=m_entry_cost; c.costs_known=CostUsable();
       c.ledger=m_deal_net; c.ledger_known=m_net_known && m_reconciled && !m_dirty;
       c.live_count=m_live_count; c.executed=m_record.executed;
       c.fixed_max=m_config.fixed_tp_max; c.recovery_offset=m_config.recovery_offset;
       c.adaptive17=(m_record.phase==VG_FLAT ? m_config.planning_policy : m_record.planning_policy)==ADAPTIVE_17;
       if(m_record.phase!=VG_FLAT)
         { c.base=m_record.base_lot; c.fixed_max=m_record.fixed_tp_max; c.recovery_offset=m_record.recovery_offset; }
+      // A new provisional basket uses the broker minimum, including the
+      // pre-send recheck of its frozen intent. Never change configured base
+      // or historical state layout: the actual pending/fill volume is durable.
+      c.cost_bootstrap=c.adaptive17 && (m_cost_quality!=VG_COST_KNOWN ||
+         (m_record.phase==VG_OPENING && m_record.initial_cost_quality==VG_COST_PROVISIONAL));
+      if(c.cost_bootstrap) c.base=m_min;
       c.free_margin=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
       c.account_volume=DirectionalAccountVolume(dir);
       c.volume_limit=SymbolInfoDouble(m_symbol,SYMBOL_VOLUME_LIMIT);
@@ -686,12 +717,14 @@ private:
      {
       if(!vg_research.Enabled()) return;
       const string state=(!VGValidNumber(m_actual_risk) ? "UNKNOWN" : (m_risk_overrun ? "OVERRUN" : "WITHIN_BUDGET"));
-      const string key=state+IntegerToString((int)m_cost_known)+VGRNum(m_cost);
+      const string key=state+IntegerToString((int)m_cost_known)+VGRNum(m_cost)+VGRNum(m_entry_cost)+EnumToString(m_cost_quality);
       if(key==m_risk_state) return;
       m_risk_state=key;
       vg_research.Event("RISK_OVERRUN",m_record.identity,0,
          "state="+state+";prior_risk="+VGRNum(prior_risk)+";actual_risk="+VGRNum(m_actual_risk)+";budget="+VGRNum(m_record.risk_budget)+
-         ";cost_known="+IntegerToString((int)m_cost_known)+";cost_per_lot="+VGRNum(CostUsable() ? m_cost : EMPTY_VALUE));
+         ";cost_known="+IntegerToString((int)m_cost_known)+";cost_per_lot="+VGRNum(CostUsable() && m_entry_cost==m_cost ? m_cost : EMPTY_VALUE)+
+         (ExtendedPolicy() ? ";entry_per_lot="+VGRNum(CostUsable() ? m_entry_cost : EMPTY_VALUE)+
+          ";exit_per_lot="+VGRNum(CostUsable() ? m_cost : EMPTY_VALUE) : ""));
      }
 
    bool RefreshActualRisk(const MqlTick &tick)
@@ -787,7 +820,7 @@ private:
             if(!SimNet(plan.direction,target,volumes,entries,count,existing) ||
                !VGProjectedProfit(m_symbol,plan.direction,base,entry,target,profit))
                return ResearchReject("RECOVERY_PROJECTION_FAILED",level,trace);
-            const double gain=profit/base-2.0*m_cost;
+            const double gain=profit/base-FutureLegCost();
             if(trace && vg_research.Enabled()) vg_research.Event("RECOVERY_MATH",m_record.identity,level,
                "target="+VGRNum(target)+";entry="+VGRNum(entry)+";existing_net="+VGRNum(existing)+
                ";gain_per_lot="+VGRNum(gain)+";base="+VGRNum(base)+
@@ -796,7 +829,7 @@ private:
                return ResearchReject(gain<=0.0 ? "NONPOSITIVE_RECOVERY_GAIN" : "RECOVERY_VOLUME_INVALID",level,trace);
             double verified;
             if(!VGProjectedProfit(m_symbol,plan.direction,volume,entry,target,verified) ||
-               existing+verified-2.0*m_cost*volume<-1e-8) return ResearchReject("ROUNDED_TARGET_NOT_RECOVERED",level,trace);
+               existing+verified-FutureLegCost()*volume<-1e-8) return ResearchReject("ROUNDED_TARGET_NOT_RECOVERED",level,trace);
            }
          if(level==first_level) candidate_volume=volume;
          volumes[count]=volume; entries[count]=entry; count++;
@@ -1819,7 +1852,8 @@ private:
       if(filled) m_remaining_stale=true;
       if(ExtendedPolicy())
         {
-         if(changed || m_last_cost_model==0 || tick.time<m_last_cost_model || tick.time-m_last_cost_model>=3600 ||
+         if(changed || m_cost_history_dirty || m_last_cost_model==0 || tick.time<m_last_cost_model ||
+            tick.time-m_last_cost_model>=(m_cost_quality==VG_COST_UNAVAILABLE ? 60 : 3600) ||
             (m_have_cost_evidence && ((m_last_cost_model<m_cost_evidence.from && tick.time>=m_cost_evidence.from) ||
                (m_last_cost_model<m_cost_evidence.until && tick.time>=m_cost_evidence.until))))
             RefreshCostModel(tick.time);
@@ -1857,7 +1891,8 @@ public:
      {
       m_symbol=symbol; m_config=config;
       m_tester=(bool)MQLInfoInteger(MQL_TESTER);
-      m_io_ok=true; m_dirty=true; m_cost_known=false; m_cost=0.0;
+      m_io_ok=true; m_dirty=true; m_cost_known=false; m_cost=0.0; m_entry_cost=0.0;
+      m_cost_history_dirty=true; m_tariff_applied=false; m_cost_entry_samples=-1; m_cost_exit_samples=-1;
       m_cost_quality=VG_COST_UNAVAILABLE; m_last_cost_model=0; m_cost_model_source="UNAVAILABLE";
       m_have_cost_evidence=VGReadTesterCostEvidence(m_cost_evidence);
       m_retry=0; m_sl_retry=0; m_history_retry=0; m_cost_retry=0; m_reconciled=false; m_config_matches=true; m_sequence=0; m_opportunity=0; m_status="";
@@ -1920,22 +1955,16 @@ public:
       if(m_lock!=INVALID_HANDLE) { FileClose(m_lock); m_lock=INVALID_HANDLE; }
      }
 
-   void TradeChanged() { m_dirty=true; }
+   void TradeChanged() { m_dirty=true; m_cost_history_dirty=true; }
    string State() { return m_status; }
    VG_DIRECTION Direction() { return m_record.phase==VG_FLAT ? VG_NEUTRAL : m_record.plan.direction; }
    bool Flat() { return m_record.phase==VG_FLAT && m_io_ok; }
-   void ResearchCostContext()
-     {
-      if(vg_research.Enabled()) vg_research.Event("COST_MODEL",m_record.identity,0,
-         "quality="+EnumToString(m_cost_quality)+";source="+m_cost_model_source+
-         ";per_side_lot="+VGRNum(CostUsable() ? m_cost : EMPTY_VALUE)+
-         ";as_of="+(m_have_cost_evidence ? IntegerToString((long)m_cost_evidence.as_of) : "NA"));
-     }
+   void ResearchCostContext() { EmitCostModel(); }
    bool EntryReady()
      {
       double ceiling;
       if(!Flat() || !m_reconciled || m_dirty || !m_net_known || !VGTradeAllowed() || OwnOrders()) return false;
-      if(ExtendedPolicy() && !CostUsable()) { Status("ENTRY BLOCKED: cost evidence unavailable"); return false; }
+      if(ExtendedPolicy() && !CostUsable()) { Status("ENTRY BLOCKED: invalid/unavailable cost history"); return false; }
       if(ExtendedPolicy() && !StrategyCeiling(ceiling)) { Status("ENTRY BLOCKED: strategy capacity unavailable"); return false; }
       return true;
      }
@@ -2080,12 +2109,14 @@ public:
          if(research) vg_research.Event("ADAPTIVE17_SEARCH_START",0,0,
             "opportunity="+IntegerToString(m_opportunity)+";initial_index="+IntegerToString(signal.pivot_index)+
             ";eligible_mask="+IntegerToString(VGExtendedEligibleMask(extended,signal.direction))+
-            ";budget="+VGRNum(budget)+";ceiling="+VGRNum(ceiling)+";cost_quality="+EnumToString(m_cost_quality));
+            ";budget="+VGRNum(budget)+";ceiling="+VGRNum(ceiling)+";cost_quality="+EnumToString(m_cost_quality)+
+            ";scope="+(context.cost_bootstrap ? "BOOTSTRAP_SINGLETON" : "FULL"));
          const bool feasible=VGSelectExtendedPlan(market,context,extended,signal,m_config,MathMin(budget,ceiling),geometry_selected,frontier,search);
          if(research)
            {
-            vg_research.Event("ADAPTIVE17_SEARCH",0,0,StringFormat("opportunity=%I64d;expected=%d;evaluated=%d;pruned=%d;unvisited=%d;feasible=%d;frontier=%d;complete=%d;reason=%s",
-               m_opportunity,search.expected,search.evaluated,search.pruned,search.unvisited,search.feasible,search.frontier_count,(int)search.complete,search.reason));
+            vg_research.Event("ADAPTIVE17_SEARCH",0,0,StringFormat("opportunity=%I64d;expected=%d;evaluated=%d;pruned=%d;unvisited=%d;feasible=%d;frontier=%d;complete=%d;reason=%s;scope=%s",
+               m_opportunity,search.expected,search.evaluated,search.pruned,search.unvisited,search.feasible,search.frontier_count,(int)search.complete,search.reason,
+               (context.cost_bootstrap ? "BOOTSTRAP_SINGLETON" : "FULL")));
             vg_research.Event("ADAPTIVE17_PATH_COUNTS",0,0,
                "opportunity="+IntegerToString(m_opportunity)+";expected="+IntegerToString(search.paths_expected)+
                ";visited="+IntegerToString(search.paths_visited)+";valued="+IntegerToString(search.paths_valued)+
@@ -2231,7 +2262,7 @@ public:
                StringFormat("opportunity=%I64d;requested=%s;effective=%s;rule=%s;prefer_multi=%d;reason=%s;mask=%d;entries=%d;depth=%d;budget=%s;initial_risk=%s;sigma=%s;rbr=%s;nrd=%s;nsc=%s;ase=%s;peak_lots=%s",
                   m_opportunity,EnumToString(m_record.requested_policy),EnumToString(m_record.planning_policy),
                   EnumToString(m_record.geometry_rule),(int)m_record.prefer_multi_entry,
-                  (adaptive17 ? "PARETO_COVERAGE_LEXICOGRAPHIC" : (fallback==VG_GEOMETRY_NONE ? "RULE_WINNER" : EnumToString(fallback))),
+                  (adaptive17 ? (context.cost_bootstrap ? "COST_BOOTSTRAP_SINGLETON" : "PARETO_COVERAGE_LEXICOGRAPHIC") : (fallback==VG_GEOMETRY_NONE ? "RULE_WINNER" : EnumToString(fallback))),
                   VGPlanMask(plan),VGPlannedCount(plan),plan.depth,VGRNum(budget),VGRNum(loss),VGRNum(m_record.planning_sigma),
                   VGRNum(m_record.geometry_rbr),VGRNum(m_record.geometry_nrd),VGRNum(m_record.geometry_nsc),
                   VGRNum(m_record.geometry_ase),VGRNum(m_record.geometry_peak_lots)));
@@ -2448,7 +2479,7 @@ public:
          m_record.recovery_only || !m_record.reservation_known || !ReservationAllows(m_record.reserved_risk) ||
          m_record.deepest<1 || m_record.deepest>=m_record.plan.depth ||
          !allowed || !macro.valid || !VGTradeAllowed() || OwnOrders() ||
-         (m_record.planning_policy==ADAPTIVE_17 && (!CostUsable() || !m_net_known || m_dirty)))
+         (m_record.planning_policy==ADAPTIVE_17 && (m_cost_quality!=VG_COST_KNOWN || !m_net_known || m_dirty)))
         { PauseAdds(); return; }
       const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
       const bool aligned=(m_record.plan.direction==VG_BUY ? midpoint>macro.value : midpoint<macro.value);

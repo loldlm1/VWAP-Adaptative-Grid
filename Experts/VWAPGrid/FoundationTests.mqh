@@ -1039,6 +1039,19 @@ void ExtendedPlanningScenarios()
    Check(VGSelectExtendedPlan(market,c,ladder,signal,config,10.0,selected,frontier,report) &&
          selected.plan.selected_mask==1 && selected.ase==EMPTY_VALUE,
          "Feasible singleton remains selectable when larger plan breaches budget");
+   c.cost_bootstrap=true; c.base=0.1;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) &&
+         report.complete && report.expected==1 && selected.plan.selected_mask==1 &&
+         MathAbs(selected.next_volume-0.01)<1e-9 && MathAbs(selected.loss-10.0)<1e-8,
+         "Provisional search uses minimum-volume singleton even with larger configured base");
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,9.0,selected,frontier,report),
+         "Bootstrap cannot bypass risk budget even at minimum volume");
+   c.base=0.01;
+   VGBuildExtendedPlan(ladder,signal,config,3,plan);
+   Check(!VGEvaluatePlan(market,c,plan,1,100.0,false,selected),"Provisional pre-send revalidation rejects multis");
+   c.cost_bootstrap=false;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) && selected.plan.selected_mask==3,
+         "Subsequent observed-cost basket returns to full search");
    c.costs_known=false;
    Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,30.0,selected,frontier,report) && !report.complete,
          "Unknown planning costs cannot produce an extended winner");
@@ -1075,21 +1088,60 @@ void ExtendedExitScenarios()
 void CostEvidenceScenarios()
   {
    VGCostEvidence e;
-   double rate;
+   double entry,exit_rate;
    Check(VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;2.5;3.75;fixture",e) &&
-         VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",100,rate) && rate==3.75,
-         "Scoped explicit cost evidence uses conservative per-side estimate at valid start");
-   Check(!VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",99,rate) &&
-         !VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",300,rate) &&
-         !VGCostEvidenceRate(e,"XAUUSD","OtherServer","USD",200,rate) &&
-         !VGCostEvidenceRate(e,"XAUUSD","TestServer","EUR",200,rate),
+         VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",100,entry,exit_rate) && entry==2.5 && exit_rate==3.75,
+         "Scoped explicit cost evidence retains independent entry and exit estimates at valid start");
+   Check(!VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",99,entry,exit_rate) &&
+         !VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",300,entry,exit_rate) &&
+         !VGCostEvidenceRates(e,"XAUUSD","OtherServer","USD",200,entry,exit_rate) &&
+         !VGCostEvidenceRates(e,"XAUUSD","TestServer","EUR",200,entry,exit_rate),
          "Evidence is neither future-dated, expired nor transferable across scopes");
    Check(!VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;101;0;0;fixture",e) &&
          !VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;bad;0;fixture",e),
          "Invalid evidence does not fabricate a zero cost");
    Check(VGParseCostEvidence("VG_COST_V1;XAUUSD;TestServer;USD;100;300;90;0;0;explicit-zero-fixture",e) &&
-         VGCostEvidenceRate(e,"XAUUSD","TestServer","USD",200,rate) && rate==0.0,
+         VGCostEvidenceRates(e,"XAUUSD","TestServer","USD",200,entry,exit_rate) && entry==0.0 && exit_rate==0.0,
          "Explicit scoped zero charge differs from missing evidence");
+  }
+
+// Independent arithmetic and decision vectors for the approved cost amendment.
+void AdaptiveCostScenarios()
+  {
+   VGCostObservations obs; ZeroMemory(obs);
+   double entry,exit_rate;
+   VG_COST_QUALITY quality;
+   string source;
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_PROVISIONAL && entry==0.0 && exit_rate==0.0 && source=="NO_OBSERVATIONS",
+         "Successful empty history permits provisional, not observed zero");
+   VGResolveCostModel(false,obs,true,2.0,3.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_UNAVAILABLE,"Unreadable history is not a cold-start zero even with tariff");
+   Check(VGObserveCost(obs,true,0.5,-4.0,0.0),"Paid entry observation is accepted");
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_PROVISIONAL && entry==8.0 && exit_rate==8.0 && source=="ONE_SIDED_HISTORY",
+         "One-sided history estimates missing side conservatively");
+   Check(VGObserveCost(obs,false,0.5,0.0,0.0),"Explicit zero exit is an observation");
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_KNOWN && entry==8.0 && exit_rate==0.0,
+         "Prepaid round-turn cost does not get charged again at exit");
+   VGResolveCostModel(true,obs,true,9.0,2.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_KNOWN && entry==9.0 && exit_rate==2.0,"Optional tariff is a separate per-side floor");
+   Check(VGObserveCost(obs,false,0.25,-1.0,-0.5) && !VGObserveCost(obs,true,0.0,0.0,0.0) &&
+         !VGObserveCost(obs,true,1.0,EMPTY_VALUE,0.0),"Higher exit charges learned; invalid samples rejected");
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(entry==8.0 && exit_rate==6.0 && quality==VG_COST_KNOWN,"Separate changed rates are reflected");
+   ZeroMemory(obs); VGObserveCost(obs,true,1.0,0.0,0.0); VGObserveCost(obs,false,1.0,0.0,0.0);
+   VGResolveCostModel(true,obs,false,0.0,0.0,entry,exit_rate,quality,source);
+   Check(quality==VG_COST_KNOWN && entry==0.0 && exit_rate==0.0,"Two observed zero sides enable normal planning");
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c); c.adaptive17=true; c.ledger_known=true; c.costs_known=true;
+   c.entry_cost=8.0; c.cost=0.0; c.ledger=-8.0; c.live_count=1;
+   c.live[0].volume=1.0; c.live[0].price=100.0;
+   VGScenario scenario; ZeroMemory(scenario); scenario.count=1; scenario.volumes[0]=1.0; scenario.entries[0]=100.0;
+   double net;
+   Check(VGPlanningNet(market,c,VG_BUY,scenario,101.0,net) && MathAbs(net-184.0)<1e-8,
+         "Paid ledger charge counted once; new leg pays entry plus future exit only");
   }
 
 // --- Cumulative suite entry ---
@@ -1100,6 +1152,7 @@ int VGRunFoundationTests()
    ExtendedPlanningScenarios();
    ExtendedExitScenarios();
    CostEvidenceScenarios();
+   AdaptiveCostScenarios();
    WeightedObservations();
    PivotVectors();
    CrossingScenarios();

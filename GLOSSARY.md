@@ -107,7 +107,8 @@
 - **Depth class / retracement zone:** direction-independent distance rank versus direction-specific shallow, moderate and deep eligibility; never a quota.
 - **Strategy reservation:** full modeled frozen-plan loss reserved before sending, reconciled once against owned exposure and unresolved requests.
 - **PAUSE_ADDS / RECOVERY_ONLY:** temporary fresh-crossing gate versus sticky no-more-additions; distinct from operational RECOVERY REQUIRED.
-- **Cost quality:** KNOWN modeled history, PROVISIONAL usable scoped estimate, or UNAVAILABLE; none guarantees actual net.
+- **Cost quality:** KNOWN means observed entry and exit charge samples (including zero); PROVISIONAL means successful empty/one-sided history or supplemental scoped tariff, not verified zero; UNAVAILABLE means invalid/unreadable financial input. None guarantees actual net.
+- **Cost bootstrap:** ADAPTIVE_17 provisional real-signal singleton at feasible broker minimum volume, frozen for its lifetime; subsequent observed-cost baskets can use full search.
 
 - **Public timeframe profile (#58):** INTRADAY D1/H4/M15 or SCALPER H8/H1/M3. Custom overrides are no longer public; stored historical triplets remain part of durable basket compatibility.
 - **Preset normalization:** explicit conversion of a known preset into the supported public configuration, reporting retired fields and requiring confirmation for behavior-changing defaults or unsupported custom triplets. Not an assurance of strategy equivalence.

@@ -4,10 +4,11 @@
 
 - Story #46: explicit profile resolution and extended Camarilla geometry, deterministic subset planning, budget/reservation and recovery/protection changes.
 - Extend state migration and research schema; add a preset migration CLI and research integrity analyzer; retain one cumulative native runner.
-- Activate approved profile, ADAPTIVE_17, adaptive exit and risk defaults in the research candidate; fail closed on missing cost evidence. Add scoped tester-only cost evidence, preserved risk reservation, pre-send recheck, and extended telemetry integrity diagnostics. Native compilation, behavior, migration, visual and performance evidence and independent review remain pending. Existing v0.4.0 acceptance is not candidate evidence.
+- Activate approved profile, ADAPTIVE_17, adaptive exit and risk defaults in the research candidate; original missing-cost evidence gate (superseded by #59). Add scoped tester-only cost evidence, preserved risk reservation, pre-send recheck, and extended telemetry integrity diagnostics. Native compilation, behavior, migration, visual and performance evidence and independent review remain pending. Existing v0.4.0 acceptance is not candidate evidence.
 
 - #58: owner-approved input contraction (27 to 14, four groups), two profiles without public overrides, internal legacy defaults for new baskets and explicit lossy-preset normalization. Retain historical serialized state and active-basket protections. Owner-reported native 211/211 at f71456b precedes this amendment; affected compilation, runner and input UI must be revalidated before the short smoke pair.
 
+- #59: adaptive commission/fee learning by entry and exit, explicit provisional cold start with minimum-volume singleton, no tariff prerequisite, unchanged hard protection and risk checks; reject invalid history, count paid ledger charges once. Add cost-quality and search-scope telemetry and backward-compatible parser checks. Native amendment checks pending.
 
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 

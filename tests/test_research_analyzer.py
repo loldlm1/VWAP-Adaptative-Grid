@@ -48,6 +48,29 @@ class ResearchTests(unittest.TestCase):
         rows[1] = (0,'ADAPTIVE17_SEARCH','opportunity=2;expected=9;evaluated=3;pruned=1;unvisited=0;feasible=2;frontier=1;complete=1')
         self.assertFalse(analyze(export(rows))['integrity_ok'])
 
+    def test_bootstrap_scope_is_singleton_only(self):
+        rows = [(0,'RUN','schema=5'),
+                (0,'ADAPTIVE17_SEARCH','opportunity=2;expected=1;evaluated=1;pruned=0;unvisited=0;feasible=1;frontier=1;complete=1;scope=BOOTSTRAP_SINGLETON'),
+                (0,'ADAPTIVE17_FRONTIER','opportunity=2;mask=1;loss=10;peak_lots=0.01;rbr=1;nrd=2;nsc=0;ase=NA'),
+                (7,'GEOMETRY_SELECTED','opportunity=2;effective=ADAPTIVE_17;mask=1'), (0,'RUN_END','complete=1;rows=5')]
+        self.assertTrue(analyze(export(rows))['integrity_ok'])
+        rows[2] = (0,'ADAPTIVE17_FRONTIER',rows[2][2].replace('mask=1', 'mask=3'))
+        rows[3] = (7,'GEOMETRY_SELECTED',rows[3][2].replace('mask=1', 'mask=3'))
+        self.assertFalse(analyze(export(rows))['integrity_ok'])
+
+    def test_cost_model_observed_vs_provisional(self):
+        def check(detail):
+            return analyze(export([(0,'RUN','schema=5'), (0,'COST_MODEL',detail),
+                                   (0,'RUN_END','complete=1;rows=3')]))['integrity_ok']
+        empty = 'quality=VG_COST_PROVISIONAL;source=NO_OBSERVATIONS;per_side_lot=0;entry_per_lot=0;exit_per_lot=0;entry_samples=0;exit_samples=0;as_of=NA'
+        self.assertTrue(check(empty))
+        self.assertFalse(check(empty.replace('VG_COST_PROVISIONAL', 'VG_COST_KNOWN')))
+        prepaid = 'quality=VG_COST_KNOWN;source=TWO_SIDED_HISTORY;per_side_lot=NA;entry_per_lot=8;exit_per_lot=0;entry_samples=1;exit_samples=1;as_of=NA'
+        self.assertTrue(check(prepaid))
+        self.assertFalse(check(prepaid.replace('exit_per_lot=0', 'exit_per_lot=-1')))
+        self.assertTrue(check('quality=VG_COST_UNAVAILABLE;source=INVALID_HISTORY;per_side_lot=NA;entry_per_lot=NA;exit_per_lot=NA;entry_samples=NA;exit_samples=NA;as_of=NA'))
+        self.assertTrue(check('quality=VG_COST_UNAVAILABLE;source=UNAVAILABLE;per_side_lot=NA;as_of=NA'))
+
     def test_truncated_ladder_snapshot(self):
         rows = [(0,'RUN','schema=5'), (0,'LADDER_SNAPSHOT','snapshot=1;role=current;unique=0;classified=0')]
         rows.extend((0,'LADDER_LEVEL',f'snapshot=1;role=current;label={"C" if i==8 else "L"+str(8-i) if i<8 else "H"+str(i-8)};index=-1;price=NA;aliases=NA') for i in range(17))

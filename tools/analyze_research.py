@@ -16,6 +16,35 @@ def number(value):
     return n
 
 
+def validate_cost_model(fields):
+    # Old schema-5 records did not have independent rates or sample counts.
+    if not any(k in fields for k in ('entry_per_lot', 'exit_per_lot', 'entry_samples', 'exit_samples')):
+        return
+    quality, source = fields['quality'], fields['source']
+    entry, exit_rate = fields['entry_per_lot'], fields['exit_per_lot']
+    entries, exits = fields['entry_samples'], fields['exit_samples']
+    if quality == 'VG_COST_UNAVAILABLE':
+        if entry != 'NA' or exit_rate != 'NA' or fields['per_side_lot'] != 'NA':
+            raise ValueError('Unavailable cost cannot report modeled rates')
+        return
+    if quality not in ('VG_COST_PROVISIONAL', 'VG_COST_KNOWN'):
+        raise ValueError('Invalid cost quality')
+    a, b = number(entry), number(exit_rate)
+    n, m = int(entries), int(exits)
+    if min(a, b) < 0 or not (0 <= n <= 100 and 0 <= m <= 100):
+        raise ValueError('Invalid cost rates or sample counts')
+    if (quality == 'VG_COST_KNOWN') != (n > 0 and m > 0):
+        raise ValueError('Observed quality requires both sides')
+    expected_source = 'TWO_SIDED_HISTORY' if n and m else 'ONE_SIDED_HISTORY' if n or m else 'NO_OBSERVATIONS'
+    if source == expected_source + '_AND_TESTER_EVIDENCE':
+        if int(fields['as_of']) <= 0:
+            raise ValueError('Invalid tariff as-of')
+    elif source != expected_source or fields['as_of'] != 'NA' or (not n and not m and (a or b)):
+        raise ValueError('Cost source contradicts observations')
+    if fields['per_side_lot'] != 'NA' and not a == b == number(fields['per_side_lot']):
+        raise ValueError('Symmetric cost field contradicts independent rates')
+
+
 def analyze(stream):
     reader = csv.DictReader(stream, strict=True)
     counts = Counter()
@@ -74,6 +103,8 @@ def analyze(stream):
                     end = True
                     if fields.get('complete') != '1' or (schema == '5' and int(fields.get('rows', '-1')) != rows):
                         issue('Invalid RUN_END')
+                elif event == 'COST_MODEL' and schema == '5':
+                    validate_cost_model(fields)
                 elif event == 'ADAPTIVE17_SEARCH':
                     finish_search()
                     expected, evaluated, pruned, unvisited, feasible, frontier = (int(fields[k]) for k in ('expected','evaluated','pruned','unvisited','feasible','frontier'))
@@ -82,11 +113,15 @@ def analyze(stream):
                         expected != evaluated + pruned + unvisited or frontier > feasible or feasible > evaluated or
                         complete not in ('0','1') or (complete == '1' and unvisited)):
                         issue('Invalid search accounting at row ' + str(rows))
-                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set()}
+                    scope = fields.get('scope')
+                    if scope not in (None, 'FULL', 'BOOTSTRAP_SINGLETON') or (scope == 'BOOTSTRAP_SINGLETON' and (expected > 1 or (complete == '1' and expected != 1))):
+                        issue('Invalid search scope at row ' + str(rows))
+                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set(), 'scope':scope}
                     incomplete_searches += int(complete != '1')
                 elif event == 'ADAPTIVE17_FRONTIER':
                     mask = int(fields['mask'])
-                    if not search or search['opportunity'] != fields['opportunity'] or mask in search['masks'] or mask <= 0:
+                    if (not search or search['opportunity'] != fields['opportunity'] or mask in search['masks'] or mask <= 0 or
+                        (search['scope'] == 'BOOTSTRAP_SINGLETON' and mask != 1)):
                         issue('Invalid frontier member at row ' + str(rows))
                     else:
                         for k in ('loss','peak_lots','rbr','nrd','nsc'):
