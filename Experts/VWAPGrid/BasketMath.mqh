@@ -169,9 +169,9 @@ int VGCountLevels(const int mask)
    return count;
   }
 
-bool VGRegisterLevel(const int level,int &mask,int &deepest)
+bool VGRegisterLevel(const VGPlan &plan,const int level,int &mask,int &deepest)
   {
-   if(level<1 || level>VG_MAX_PIVOTS) return false;
+   if(!VGLevelSelected(plan,level)) return false;
    const int bit=1<<(level-1);
    if((mask&bit)!=0) return false;
    mask|=bit;

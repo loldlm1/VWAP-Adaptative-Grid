@@ -915,7 +915,7 @@ private:
    bool RegisterConfirmedLevel(const int level)
      {
       const int previous=m_record.deepest;
-      if(!VGRegisterLevel(level,m_record.filled_mask,m_record.deepest)) return false;
+      if(!VGRegisterLevel(m_record.plan,level,m_record.filled_mask,m_record.deepest)) return false;
       m_record.executed=VGCountLevels(m_record.filled_mask);
       m_record.reached=(int)MathMax(m_record.reached,m_record.deepest);
       if(!m_record.trailing_armed) m_record.trail_reached=-1;

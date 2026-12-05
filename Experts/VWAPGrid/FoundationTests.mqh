@@ -300,15 +300,34 @@ void PressureTrailingScenarios()
 
 void RecoveryScenarios()
   {
+   VGPlan plan; ZeroMemory(plan);
+   plan.ladder.count=9; plan.direction=VG_BUY; plan.start=7;
+   plan.depth=7; plan.invalidation_index=0;
    int mask=0,deepest=0;
-   Check(VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1 && deepest==1,
+   Check(VGRegisterLevel(plan,1,mask,deepest) && VGCountLevels(mask)==1 && deepest==1,
          "First real fill consumes one structural level");
-   Check(!VGRegisterLevel(1,mask,deepest) && VGCountLevels(mask)==1,
+   Check(!VGRegisterLevel(plan,1,mask,deepest) && VGCountLevels(mask)==1,
          "Multiple deals or repeated reconciliation cannot consume a level twice");
-   Check(VGRegisterLevel(5,mask,deepest) && VGCountLevels(mask)==2 && deepest==5 && mask==17,
+   Check(VGRegisterLevel(plan,5,mask,deepest) && VGCountLevels(mask)==2 && deepest==5 && mask==17,
          "Missed levels do not inflate executed count");
-   Check(!VGRegisterLevel(0,mask,deepest) && !VGRegisterLevel(10,mask,deepest) &&
-         VGCountLevels(mask)==2,"Invalid structural identities cannot change exposure count");
+   Check(!VGRegisterLevel(plan,0,mask,deepest) && !VGRegisterLevel(plan,10,mask,deepest) &&
+         VGCountLevels(mask)==2 && mask==17 && deepest==5,
+         "Invalid structural identities cannot change exposure count");
+
+   // A selected structural index can exceed both the legacy ladder size
+   // and the entry-count cap; excluded indices cannot count as exposure.
+   plan.ladder.count=17; plan.start=15; plan.depth=15; plan.invalidation_index=0;
+   plan.selected_mask=1 | (1<<9) | (1<<14);
+   mask=0; deepest=0;
+   Check(VGRegisterLevel(plan,1,mask,deepest) && VGRegisterLevel(plan,10,mask,deepest) &&
+         VGCountLevels(mask)==2 && mask==513 && deepest==10,
+         "Extended selected level above nine registers a distinct fill");
+   Check(!VGRegisterLevel(plan,10,mask,deepest) && !VGRegisterLevel(plan,9,mask,deepest) &&
+         !VGRegisterLevel(plan,16,mask,deepest) && !VGRegisterLevel(plan,18,mask,deepest) &&
+         !VGRegisterLevel(plan,-1,mask,deepest) && VGCountLevels(mask)==2 && mask==513 && deepest==10,
+         "Extended duplicate excluded and out-of-plan identities leave exposure unchanged");
+   Check(VGRegisterLevel(plan,15,mask,deepest) && VGCountLevels(mask)==3 && mask==16897 && deepest==15,
+         "Extended sparse execution count remains distinct from structural depth");
   }
 
 // --- Durable state and exit policy ---
