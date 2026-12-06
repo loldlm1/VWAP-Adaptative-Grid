@@ -1645,7 +1645,9 @@ private:
         }
       CVGExitProjection p; ExitProjection(p);
       VGExitMarket m; ExitMarket(tick,quote,m);
-      const bool reconciled=m_reconciled && !m_dirty && m_record.pending_level==0 && !OwnOrders();
+      const bool adaptive17=m_record.planning_policy==ADAPTIVE_17;
+      const bool reconciled=m_reconciled && !m_dirty && (!adaptive17 || m_net_known) &&
+                            m_record.pending_level==0 && !OwnOrders();
       if(!reconciled)
         {
          // The profitable reference is unknowable on a dirty ledger. Mark
@@ -1659,14 +1661,36 @@ private:
            }
          return;
         }
+      if(adaptive17 && m_cost_quality!=VG_COST_KNOWN)
+        {
+         const int next=VGLevelIndex(m_record.plan,m_record.deepest)+(int)m_record.plan.direction;
+         if(next>=0 && next<m_record.plan.ladder.count &&
+            (double)m_record.plan.direction*(quote-m_record.plan.ladder.prices[next])>=0.0)
+           {
+            m_shadow_seen=m_record.identity;
+            vg_research.ShadowUnavailable(m_record.identity,"unavailable_cost_at_favorable_reference");
+           }
+         return;
+        }
       VGExitState prior; ZeroMemory(prior); prior.reached=m_record.trail_reached;
       VGExitDecision probe;
-      VGAdaptiveExit(p,m_record.plan,m_record.deepest,m_record.executed,m_record.fixed_tp_max,
-                     m_record.trailing_offset,m_cost_known,50.0,m,prior,probe);
+      VG_TARGET_STATUS target_status=VG_TARGET_NONE;
+      if(adaptive17)
+        {
+         // Observational valuation must not populate or invalidate the live
+         // target cache. Freeze no future fills or execution assumptions.
+         double target;
+         target_status=VGExitTarget17(p,m_record.plan,m_record.deepest,target);
+         VGAdaptiveExit17AtTarget(p,m_record.plan,m_record.deepest,m_cost_quality,50.0,m,prior,
+                                 target_status,target,probe);
+        }
+      else VGAdaptiveExit(p,m_record.plan,m_record.deepest,m_record.executed,m_record.fixed_tp_max,
+                          m_record.trailing_offset,m_cost_known,50.0,m,prior,probe);
       if(!probe.attempt)
         {
          const int next=VGLevelIndex(m_record.plan,m_record.deepest)+(int)m_record.plan.direction;
-         if(!VGValidNumber(probe.current_net) && next>=0 && next<m_record.plan.ladder.count &&
+         if((!VGValidNumber(probe.current_net) || (adaptive17 && target_status==VG_TARGET_UNAVAILABLE)) &&
+            next>=0 && next<m_record.plan.ladder.count &&
             (double)m_record.plan.direction*(quote-m_record.plan.ladder.prices[next])>=0.0)
            {
             m_shadow_seen=m_record.identity;
@@ -1679,7 +1703,7 @@ private:
         { vg_research.ShadowUnavailable(m_record.identity,"projection"); return; }
       vg_research.ShadowStart(m_record.identity,m_record.plan,m_record.deepest,m_record.executed,
          m_record.fixed_tp_max,m_record.trailing_offset,m_record.pivot_tf,m_record.trail_reached,
-         m_record.loss_cap,m_cost_known,p,tick);
+         m_record.loss_cap,m_cost_known,p,tick,m_record.planning_policy);
      }
 
    void RefreshAdaptiveTarget(CVGExitProjection &projection)
@@ -2293,11 +2317,7 @@ public:
             "state=RECOVERY_ONLY;reason=SELECTED_ENTRIES_EXHAUSTED_OR_PROTECTED");
         }
       if(vg_research.Enabled())
-        {
-         if(m_record.planning_policy!=ADAPTIVE_17) ResearchShadow(tick,quote);
-         else if(m_record.phase==VG_ACTIVE && m_record.identity>0 && m_shadow_seen!=m_record.identity)
-           { m_shadow_seen=m_record.identity; vg_research.ShadowUnavailable(m_record.identity,"legacy_shadow_contract_not_compatible_with_ADAPTIVE_17"); }
-        }
+         ResearchShadow(tick,quote);
       if(m_record.phase!=VG_ACTIVE || m_record.pending_level>0 || !m_reconciled || OwnOrders())
         { PauseAdds(); return false; }
       if(m_record.exit_policy==ADAPTIVE)

@@ -148,7 +148,7 @@ private:
          if(c.policies[k].status==VG_SHADOW_OPEN)
            {
             VGShadowStep(projection,c.plan,c.deepest,c.executed,c.fixed_max,c.trailing_offset,
-                         c.loss_cap,c.costs_known,k,c.start,c.horizon,m,c.policies[k]);
+                         c.loss_cap,c.costs_known,k,c.start,c.horizon,m,c.policies[k],c.planning_policy);
             if(c.policies[k].status!=VG_SHADOW_OPEN) ShadowResult(c,k);
            }
          if(c.policies[k].status==VG_SHADOW_OPEN) done=false;
@@ -248,7 +248,8 @@ public:
    void ShadowStart(const long id,const VGPlan &plan,const int deepest,const int executed,
                     const int fixed_max,const int trailing_offset,const ENUM_TIMEFRAMES pivot_tf,
                     const long reached,const double loss_cap,const bool costs_known,
-                    CVGExitProjection &projection,const MqlTick &tick)
+                    CVGExitProjection &projection,const MqlTick &tick,
+                    const VG_PLANNING_POLICY planning_policy=LEGACY_PLAN)
      {
       if(!Enabled() || id<=0 || m_shadow_attempt==id) return;
       const long horizon=VGShadowHorizon(pivot_tf);
@@ -261,6 +262,7 @@ public:
       VGShadowCohort c;
       ZeroMemory(c);
       c.id=id; c.start=tick.time_msc; c.horizon=horizon; c.plan=plan;
+      c.planning_policy=planning_policy;
       c.deepest=deepest; c.executed=executed; c.fixed_max=fixed_max;
       c.trailing_offset=trailing_offset; c.loss_cap=loss_cap;
       c.count=projection.count; c.ledger=projection.ledger; c.cost=projection.cost; c.costs_known=costs_known;

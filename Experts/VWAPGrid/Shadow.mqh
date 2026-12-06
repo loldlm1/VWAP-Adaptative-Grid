@@ -24,6 +24,7 @@ struct VGShadowCohort
   {
    long id,start,horizon;
    VGPlan plan;
+   VG_PLANNING_POLICY planning_policy;
    int deepest,executed,fixed_max,trailing_offset,count;
    double ledger,cost,loss_cap;
    bool costs_known;
@@ -60,7 +61,8 @@ void VGShadowInit(VGShadowPolicy &s,const long reached)
 void VGShadowStep(CVGExitProjection &projection,const VGPlan &plan,
                   const int deepest,const int executed,const int fixed_max,const int trailing_offset,
                   const double loss_cap,const bool costs_known,const int policy,
-                  const long start,const long horizon,const VGExitMarket &m,VGShadowPolicy &s)
+                  const long start,const long horizon,const VGExitMarket &m,VGShadowPolicy &s,
+                  const VG_PLANNING_POLICY planning_policy=LEGACY_PLAN)
   {
    if(s.status!=VG_SHADOW_OPEN) return;
    if(m.time_ms<start || (s.last>0 && m.time_ms<s.last)) return;
@@ -106,8 +108,11 @@ void VGShadowStep(CVGExitProjection &projection,const VGPlan &plan,
    else
      {
       VGExitDecision decision;
-      VGAdaptiveExit(projection,plan,deepest,executed,fixed_max,trailing_offset,
-                     costs_known,VGShadowPercent(policy),m,s.protection,decision);
+      if(planning_policy==ADAPTIVE_17)
+         VGAdaptiveExit17(projection,plan,deepest,costs_known ? VG_COST_KNOWN : VG_COST_UNAVAILABLE,
+                          VGShadowPercent(policy),m,s.protection,decision);
+      else VGAdaptiveExit(projection,plan,deepest,executed,fixed_max,trailing_offset,
+                          costs_known,VGShadowPercent(policy),m,s.protection,decision);
       if(decision.fallback) { s.status=VG_SHADOW_EXIT; s.reason=VG_SHADOW_FALLBACK; return; }
       s.protection=decision.next;
       if(s.protection.active)

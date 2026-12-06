@@ -625,6 +625,32 @@ void ShadowExitScenarios()
    VGShadowStep(p,plan,1,1,2,1,0.0,true,2,1000,10000,m,adaptive);
    Check(adaptive.status==VG_SHADOW_CENSORED && adaptive.reason==VG_SHADOW_PROJECTION &&
          !adaptive.observed,"Unavailable shadow projection cannot invent an exit");
+
+   // Two observed fills at selected L1/L4 remain two fills for the original
+   // comparator. The ADAPTIVE_17 alternatives use the real full-floor rule.
+   p.direction=VG_BUY; p.origin=100.0; p.rate=10.0;
+   ZeroMemory(plan); plan.direction=VG_BUY; plan.start=4; plan.depth=4;
+   plan.selected_mask=9; plan.invalidation_index=0; plan.ladder.count=7;
+   for(int i=0;i<7;i++) plan.ladder.prices[i]=80.0+10.0*i;
+   VGShadowInit(original,-1); VGShadowInit(adaptive,-1);
+   m.quote=110.0; m.time_ms=1000; m.stops=0.25;
+   VGShadowStep(p,plan,4,2,2,1,0.0,true,0,1000,10000,m,original,ADAPTIVE_17);
+   VGShadowStep(p,plan,4,2,2,1,0.0,true,2,1000,10000,m,adaptive,ADAPTIVE_17);
+   Check(original.status==VG_SHADOW_EXIT && original.reason==VG_SHADOW_TP && original.net==100.0 &&
+         adaptive.status==VG_SHADOW_OPEN && adaptive.protection.stop==105.0,
+         "ADAPTIVE_17 sparse Shadow preserves conditional original count and real target");
+   // At 130, the 50% floor is 150 net (115). A 20-price broker distance
+   // permits only 110, so the existing 105 stop must stay committed.
+   m.quote=130.0; m.time_ms=2000; m.stops=20.0;
+   VGShadowStep(p,plan,4,2,2,1,0.0,true,2,1000,10000,m,adaptive,ADAPTIVE_17);
+   Check(adaptive.status==VG_SHADOW_OPEN && adaptive.protection.stop==105.0 &&
+         adaptive.protection.peak==300.0 && adaptive.shortfall==100.0,
+         "ADAPTIVE_17 Shadow never partially advances an infeasible full monetary floor");
+   m.quote=160.0; m.time_ms=11001;
+   VGShadowStep(p,plan,4,2,2,1,0.0,true,2,1000,10000,m,adaptive,ADAPTIVE_17);
+   Check(adaptive.status==VG_SHADOW_CENSORED && adaptive.reason==VG_SHADOW_HORIZON &&
+         adaptive.last==2000 && adaptive.net==300.0 && adaptive.peak==300.0,
+         "ADAPTIVE_17 Shadow horizon retains observed mark without inventing an exit");
   }
 
 // --- Execution and reconciliation ---
