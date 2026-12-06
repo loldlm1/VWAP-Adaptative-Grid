@@ -1833,6 +1833,9 @@ class CVGTestNativeExitProjection : public CVGExitProjection
 public:
    double conversion;
 
+   virtual bool ProfitBasis(VGProfitBasis &basis)
+     { ZeroMemory(basis); return false; }
+
 protected:
    virtual bool GrossProfit(const VGExposure &leg,const double price,double &gross)
      {
@@ -1840,6 +1843,145 @@ protected:
       return VGValidNumber(gross);
      }
   };
+
+class CVGTestStableExitProjection : public CVGTestNativeExitProjection
+  {
+public:
+   int calls;
+   bool basis_available,fail_profit;
+   VGProfitBasis basis;
+
+   virtual bool ProfitBasis(VGProfitBasis &out)
+     { out=basis; return basis_available; }
+
+protected:
+   virtual bool GrossProfit(const VGExposure &leg,const double price,double &gross)
+     {
+      calls++;
+      if(fail_profit) return false;
+      return CVGTestNativeExitProjection::GrossProfit(leg,price,gross);
+     }
+  };
+
+void ActivationTargetReuseScenarios()
+  {
+   CVGTestStableExitProjection p;
+   p.symbol="XAUUSD"; p.direction=VG_BUY; p.ledger=-40.0; p.cost=5.0; p.count=1;
+   p.conversion=6.0; p.calls=0; p.basis_available=true; p.fail_profit=false;
+   p.basis.mode=SYMBOL_CALC_MODE_CFD; p.basis.contract_size=6.0;
+   p.basis.tick_size=0.01; p.basis.volume_min=0.01; p.basis.volume_max=100.0; p.basis.volume_step=0.01;
+   p.basis.account_currency="USD"; p.basis.profit_currency="USD";
+   ZeroMemory(p.legs[0]);
+   p.legs[0].identifier=1; p.legs[0].volume=1.0; p.legs[0].price=100.0; p.legs[0].swap=-5.0;
+   VGPlan plan; ZeroMemory(plan); plan.direction=VG_BUY; plan.start=1; plan.depth=1;
+   plan.ladder.count=4; plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0; plan.invalidation_index=0;
+   CVGActivationTarget17 target; target.Reset();
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==110.0 && p.calls==1,
+         "Stable account-currency target starts with native valuation");
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==110.0 && p.calls==1,
+         "Unchanged eligible target reuses exact native valuation across ticks");
+
+   // Floating account P/L and broker protection do not change frozen-price
+   // gross profit. They must not turn the target scan back into per-tick work.
+   p.legs[0].profit=123.0; p.legs[0].stop=95.0;
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Price()==110.0 && p.calls==1,
+         "Current floating profit and broker stop preserve eligible reference reuse");
+
+   const string changes[]={"ledger","exit cost","swap","volume","entry price","exposure count",
+      "frozen reference","symbol","position identity","basket identity","cost quality",
+      "calculation mode","contract size","tick size","minimum volume","maximum volume",
+      "volume step","matching currencies","exact ledger change","frozen origin","deepest level"};
+   for(int scenario=0;scenario<ArraySize(changes);scenario++)
+     {
+      p.symbol="XAUUSD"; p.ledger=-40.0; p.cost=5.0; p.count=1; p.calls=0;
+      p.basis.mode=SYMBOL_CALC_MODE_CFD; p.basis.contract_size=6.0;
+      p.basis.tick_size=0.01; p.basis.volume_min=0.01; p.basis.volume_max=100.0; p.basis.volume_step=0.01;
+      p.basis.account_currency="USD"; p.basis.profit_currency="USD";
+      p.legs[0].identifier=1; p.legs[0].volume=1.0; p.legs[0].price=100.0; p.legs[0].swap=-5.0;
+      plan.start=1; plan.depth=1; plan.ladder.prices[2]=110.0;
+      target.Reset(); target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+      double expected=110.0;
+      long identity=42; int deepest=1; VG_COST_QUALITY quality=VG_COST_KNOWN;
+      switch(scenario)
+        {
+         case 0: p.ledger=-70.0; expected=120.0; break;
+         case 1: p.cost=35.0; expected=120.0; break;
+         case 2: p.legs[0].swap=-35.0; expected=120.0; break;
+         case 3: p.legs[0].volume=0.5; expected=120.0; break;
+         case 4: p.legs[0].price=105.0; expected=120.0; break;
+         case 5: p.count=2; p.legs[1]=p.legs[0]; p.legs[1].identifier=2;
+                 p.legs[1].price=120.0; p.legs[1].swap=0.0; expected=120.0; break;
+         case 6: plan.ladder.prices[2]=105.0; expected=120.0; break;
+         case 7: p.symbol="OTHER"; break;
+         case 8: p.legs[0].identifier=2; break;
+         case 9: identity=43; break;
+         case 10: quality=VG_COST_PROVISIONAL; break;
+         case 11: p.basis.mode=SYMBOL_CALC_MODE_CFDLEVERAGE; break;
+         case 12: p.basis.contract_size=12.0; break;
+         case 13: p.basis.tick_size=0.1; break;
+         case 14: p.basis.volume_min=0.1; break;
+         case 15: p.basis.volume_max=50.0; break;
+         case 16: p.basis.volume_step=0.1; break;
+         case 17: p.basis.account_currency="EUR"; p.basis.profit_currency="EUR"; break;
+         case 18: p.ledger=-40.0000000001; break;
+         case 19: plan.start=2; expected=120.0; break;
+         case 20: plan.depth=2; deepest=2; break;
+        }
+      target.Refresh(p,plan,deepest,quality,identity);
+      Check(target.Status()==VG_TARGET_READY && target.Price()==expected && p.calls>1,
+            "Reference reuse invalidates changed "+changes[scenario]);
+     }
+
+   // A supported symbol mode alone is insufficient when conversion floats.
+   p.count=1; p.ledger=-40.0; p.basis.account_currency="EUR"; p.basis.profit_currency="USD";
+   plan.depth=1; plan.start=1; target.Reset(); p.calls=0;
+   p.conversion=2.0; target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_NONE && p.calls==2,
+         "Cross-currency scan initially has no profitable reference");
+   p.conversion=3.0; target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==120.0 && p.calls==4,
+         "Moving conversion revalues no-target state to farther reference");
+   p.conversion=6.0; target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Price()==110.0 && p.calls==5,
+         "Moving conversion replaces farther reference with nearest positive reference");
+
+   p.basis.account_currency="USD";
+   p.conversion=2.0; target.Reset(); p.calls=0;
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42); target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_NONE && p.calls==2,
+         "Unchanged eligible no-positive-reference result reuses successful native scan");
+   p.conversion=6.0;
+   const long supported[]={SYMBOL_CALC_MODE_FOREX,SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE,SYMBOL_CALC_MODE_CFDLEVERAGE};
+   for(int mode=0;mode<ArraySize(supported);mode++)
+     {
+      p.basis.mode=supported[mode]; target.Reset(); p.calls=0;
+      target.Refresh(p,plan,1,VG_COST_KNOWN,42); target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+      Check(target.Price()==110.0 && p.calls==1,
+            "Documented same-currency mode reuses native scan: "+IntegerToString(supported[mode]));
+     }
+   p.basis.mode=SYMBOL_CALC_MODE_FUTURES; target.Reset(); p.calls=0;
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42); target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Price()==110.0 && p.calls==2,"Unsupported calculation mode keeps current native valuation");
+   p.basis.mode=SYMBOL_CALC_MODE_CFD; p.basis.contract_size=0.0; target.Reset(); p.calls=0;
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42); target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(p.calls==2,"Invalid contract specification cannot authorize reference reuse");
+   p.basis.contract_size=6.0; p.basis_available=false; target.Reset(); p.calls=0;
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42); target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(p.calls==2,"Failed specification read keeps current native valuation");
+   p.basis_available=true; p.fail_profit=true; target.Reset();
+   target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_UNAVAILABLE,"Failed native profit remains unavailable");
+   p.fail_profit=false; target.Refresh(p,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==110.0,
+         "Failed native result is retried with unchanged inputs");
+   target.Refresh(p,plan,1,VG_COST_UNAVAILABLE,42);
+   Check(target.Status()==VG_TARGET_UNAVAILABLE && target.Price()==EMPTY_VALUE,
+         "Unavailable costs clear previously reusable reference");
+  }
 
 void ActivationTargetValuationScenarios()
   {
@@ -2013,6 +2155,7 @@ int VGRunFoundationTests()
    PlannerOracleScenarios();
    ExtendedExitScenarios();
    ActivationTargetValuationScenarios();
+   ActivationTargetReuseScenarios();
    CostEvidenceScenarios();
    AdaptiveCostScenarios();
    WeightedObservations();
