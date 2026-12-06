@@ -85,19 +85,25 @@ public:
      }
   };
 
-// A response ID is causal evidence; the broker's optional comment is not needed.
-ulong VGCheckedResponseOrder(CVGCloseHistory &history,const ulong deal,const VGBasketRecord &record,
-                             const string symbol,const ulong magic)
+enum VG_RESPONSE_DEAL_STATUS { VG_RESPONSE_UNAVAILABLE=0, VG_RESPONSE_VERIFIED=1, VG_RESPONSE_CONFLICT=2 };
+
+// A response ID is causal evidence; distinguish unavailable facts from a
+// readable contradiction before relying on any independently returned order.
+VG_RESPONSE_DEAL_STATUS VGCheckedResponseOrder(CVGCloseHistory &history,const ulong deal,const VGBasketRecord &record,
+                                              const string symbol,const ulong magic,ulong &order)
   {
+   order=0;
    VGCloseHistoryDeal facts;
-   if(deal==0 || record.close_identifier==0 || record.close_tag<=0 || !history.ReadDeal(deal,facts) ||
+   if(deal==0 || !history.ReadDeal(deal,facts)) return VG_RESPONSE_UNAVAILABLE;
+   if(record.close_identifier==0 || record.close_tag<=0 ||
       facts.member!=record.close_identifier || facts.symbol!=symbol || facts.magic!=magic ||
       (facts.entry!=DEAL_ENTRY_OUT && facts.entry!=DEAL_ENTRY_OUT_BY) ||
       facts.reason!=DEAL_REASON_EXPERT || facts.time_ms<record.close_tag ||
       (record.plan.direction!=VG_BUY && record.plan.direction!=VG_SELL) ||
       facts.type!=(record.plan.direction==VG_BUY ? DEAL_TYPE_SELL : DEAL_TYPE_BUY) ||
-      !VGValidNumber(facts.volume) || facts.volume<=0.0) return 0;
-   return facts.order;
+      !VGValidNumber(facts.volume) || facts.volume<=0.0) return VG_RESPONSE_CONFLICT;
+   order=facts.order;
+   return VG_RESPONSE_VERIFIED;
   }
 
 // Caller has already reconciled the exact owned member's live volume/ledger
@@ -111,11 +117,18 @@ bool VGReconcileCloseRequest(VGBasketRecord &record,VGCloseEvidence &proof,const
    const bool adaptive=record.planning_policy==ADAPTIVE_17;
    ulong candidate=record.close_order;
    bool response_candidate=false;
+   VG_RESPONSE_DEAL_STATUS response_status=VG_RESPONSE_UNAVAILABLE;
    // Recover the exact causal candidate before a timeout/partial request needs
    // terminal order evidence. A missing broker comment is immaterial here.
    if(adaptive && proof.core.pending_cause!=VG_STRUCTURAL_UNKNOWN && proof.pending_response_deal!=0)
      {
-      const ulong response_order=VGCheckedResponseOrder(history,proof.pending_response_deal,record,symbol,magic);
+      ulong response_order=0;
+      response_status=VGCheckedResponseOrder(history,proof.pending_response_deal,record,symbol,magic,response_order);
+      if(response_status==VG_RESPONSE_CONFLICT)
+        {
+         if(!proof.receipt_overflow) { proof.receipt_overflow=true; changed=true; }
+         return changed;
+        }
       if(response_order!=0)
         {
          if(candidate==0) { candidate=response_order; response_candidate=true; }
@@ -150,7 +163,13 @@ bool VGReconcileCloseRequest(VGBasketRecord &record,VGCloseEvidence &proof,const
    const bool resolved=VGCloseResolved(order_known,terminal,record.close_volume,
                                        remaining,executed,has_exit,record.close_retcode);
    if(!resolved) return changed;
-   if(terminal) record.close_order=candidate;
+   if(terminal)
+     {
+      record.close_order=candidate;
+      // The proven terminal order stands on its own; an unread response deal
+      // must not become a second, unverified linkage in the durable receipt.
+      if(adaptive && response_status==VG_RESPONSE_UNAVAILABLE) proof.pending_response_deal=0;
+     }
    return VGFinishCloseReconciliation(record,proof,remaining,resolved) || changed;
   }
 #endif

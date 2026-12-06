@@ -1501,6 +1501,51 @@ void CloseResponseReconciliationScenarios()
    VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history);
    Check(record.close_ticket==101 && proof.receipt_count==0 && proof.receipt_overflow,
          "Conflicting exact response order and deal retain the unproven request");
+   CloseReceiptFixture(record,proof); record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init(); history.deal.member=43; history.tagged_id=201;
+   VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history);
+   Check(record.close_ticket==101 && record.close_order==201 && proof.receipt_count==0 &&
+         proof.core.pending_member==42 && proof.core.pending_tag==1000 && proof.pending_response_deal==301,
+         "Owned terminal response order cannot retire a close with a contradictory response deal member");
+   for(int invalid=0;invalid<8;invalid++)
+     {
+      CloseReceiptFixture(record,proof); record.close_retcode=TRADE_RETCODE_TIMEOUT;
+      history.Init(); history.tagged_id=201;
+      if(invalid==0) history.deal.magic=999;
+      if(invalid==1) history.deal.symbol="FOREIGN";
+      if(invalid==2) history.deal.type=DEAL_TYPE_BUY;
+      if(invalid==3) history.deal.time_ms=999;
+      if(invalid==4) history.deal.entry=DEAL_ENTRY_IN;
+      if(invalid==5) history.deal.reason=DEAL_REASON_CLIENT;
+      if(invalid==6) history.deal.volume=0.0;
+      if(invalid==7) history.deal.volume=EMPTY_VALUE;
+      VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history);
+      Check(record.close_ticket==101 && record.close_order==201 && proof.receipt_count==0 &&
+            proof.core.pending_member==42 && proof.core.pending_tag==1000 && proof.pending_response_deal==301,
+            "Owned terminal response order cannot override contradictory response deal facts: "+IntegerToString(invalid));
+     }
+   CloseReceiptFixture(record,proof); record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init(); history.deal_available=false; history.tagged_id=202;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==201 &&
+         proof.receipts[0].response_deal==0 && !proof.receipt_overflow,
+         "Owned terminal response order resolves with only verified linkage when response deal history is unavailable");
+   CloseReceiptFixture(record,proof); record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init(); history.deal.order=0;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==201 &&
+         proof.receipts[0].response_deal==301 && !proof.receipt_overflow,
+         "Verified response deal without order metadata remains consistent with the owned terminal response order");
+   for(int flat=0;flat<2;flat++)
+     {
+      CloseReceiptFixture(record,proof); record.close_order=0;
+      record.close_retcode=flat==0 ? TRADE_RETCODE_DONE_PARTIAL : TRADE_RETCODE_TIMEOUT;
+      history.Init(); history.deal_available=false; history.tagged_id=201;
+      Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,flat==0 ? 0.01 : 0.0,true,history) &&
+            record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==0 &&
+            proof.receipts[0].response_deal==301 && !proof.receipt_overflow,
+            "Captured response ID remains for downstream validation on established DONE or flat resolution: "+IntegerToString(flat));
+     }
    CloseReceiptFixture(record,proof); record.close_order=0; proof.pending_response_deal=0;
    record.close_retcode=TRADE_RETCODE_TIMEOUT; history.Init(); history.tagged_id=201;
    Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
