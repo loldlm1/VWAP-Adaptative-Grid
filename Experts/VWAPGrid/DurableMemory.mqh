@@ -274,11 +274,27 @@ bool VGLoadMemoryState(const string path,const int flags,const ulong scope,long 
    if(FileIsExist(prepared,flags))
      {
       VGMemorySeal next,old;
-      if(!VGReadMemorySeal(prepared,flags,scope,next)) return false;
+      if(!VGReadMemorySeal(prepared,flags,scope,next))
+        {
+         // An unpublished first marker cannot revoke independently verified
+         // historical protection, but never bypass a committed generation.
+         if(!FileIsExist(seal_path,flags)) basket_valid=VGReadLegacyBasketState(path,flags,record);
+         return false;
+        }
       if(FileIsExist(seal_path,flags) && (!VGReadMemorySeal(seal_path,flags,scope,old) || (next.generation!=old.generation+1 || next.schema<old.schema))) return false;
-      if(!FileIsExist(seal_path,flags) && next.generation!=1) return false;
+      if(!FileIsExist(seal_path,flags) && next.generation!=1)
+        {
+         basket_valid=VGReadLegacyBasketState(path,flags,record);
+         return false;
+        }
       const bool pending_file=FileIsExist(tmp,flags);
-      if(!VGReadMemoryEnvelope(pending_file ? tmp : path,flags,next,record,memory,proof,basket_valid)) return false;
+      if(!VGReadMemoryEnvelope(pending_file ? tmp : path,flags,next,record,memory,proof,basket_valid))
+        {
+         // Prefer verified historical facts to an uncommitted first candidate.
+         // Without valid history, keep any separately verified candidate basket.
+         if(!FileIsExist(seal_path,flags) && VGReadLegacyBasketState(path,flags,record)) basket_valid=true;
+         return false;
+        }
       if(pending_file && !FileMove(tmp,flags,path,flags|FILE_REWRITE)) return false;
       if(!FileMove(prepared,flags,seal_path,flags|FILE_REWRITE)) return false;
      }

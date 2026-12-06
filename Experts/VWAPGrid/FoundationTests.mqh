@@ -1245,15 +1245,107 @@ void InterruptedLegacyStoreScenarios()
             (fault==0 || VGMemoryDigest(marker,0,0,4,marker_digest));
       VGInitFlatRecord(loaded); known=false; generation=0;
       const bool accepted=VGLoadMemoryState(path,0,12345,generation,loaded,memory,proof,known);
-      Check(ready && !accepted && !known && loaded.identity==0 && loaded.member_count==0 && generation==0 &&
+      const bool retained=known && loaded.identity==123 && loaded.member_count==1 && loaded.ids[0]==42 &&
+            loaded.volumes[0]==0.01 && loaded.levels[0]==1 && loaded.phase==VG_CLOSING &&
+            loaded.pending_level==2 && loaded.pending_order==202 && loaded.pending_time==1 && loaded.pending_deal==302 &&
+            loaded.pending_retcode==TRADE_RETCODE_TIMEOUT && loaded.close_ticket==101 && loaded.close_identifier==42 &&
+            loaded.close_order==201 && loaded.close_volume==0.01 && loaded.close_time==1 && loaded.close_tag==1000 &&
+            loaded.close_retcode==TRADE_RETCODE_TIMEOUT && loaded.trailing_armed && loaded.trail_stop==100 &&
+            VGInvalidation(loaded.plan)==90 && loaded.sl_pending_ticket==101 && loaded.sl_pending_stop==100;
+      const int read_primary=FileOpen(path,FILE_BIN|FILE_READ),read_pending=FileOpen(path+".tmp",FILE_BIN|FILE_READ);
+      const int read_marker=fault>0 ? FileOpen(marker,FILE_BIN|FILE_READ) : INVALID_HANDLE;
+      const bool same_sizes=read_primary!=INVALID_HANDLE && FileSize(read_primary)==sizeof(stored) &&
+            read_pending!=INVALID_HANDLE && FileSize(read_pending)==4 &&
+            (fault==0 || (read_marker!=INVALID_HANDLE && FileSize(read_marker)==4));
+      if(read_primary!=INVALID_HANDLE) FileClose(read_primary);
+      if(read_pending!=INVALID_HANDLE) FileClose(read_pending);
+      if(read_marker!=INVALID_HANDLE) FileClose(read_marker);
+      Check(ready && !accepted && generation==0 && same_sizes &&
+            (fault==2 ? retained : !known && loaded.identity==0 && loaded.member_count==0) &&
             VGMemoryDigest(path,0,0,sizeof(stored),original_after) && original_after==original_digest &&
             VGMemoryDigest(path+".tmp",0,0,4,pending_after) && pending_after==pending_digest &&
             (fault==0 ? !FileIsExist(path+".seal",0) && !FileIsExist(path+".seal.tmp",0) :
-             VGMemoryDigest(marker,0,0,4,marker_after) && marker_after==marker_digest),
+             VGMemoryDigest(marker,0,0,4,marker_after) && marker_after==marker_digest) &&
+            (fault!=2 || !FileIsExist(path+".seal",0)),
             fault==0 ? "Invalid legacy primary cannot supply invented protection during interruption" :
             (fault==1 ? "Unreadable committed seal never falls back to legacy protection" :
-                        "Unreadable prepared seal never falls back to legacy protection"));
+                        "Unreadable first prepared seal blocks admission and preserves validated legacy protection and execution intents without writes"));
       if(fault>0) FileDelete(marker,0);
+     }
+   FileDelete(path+".tmp",0);
+   // A readable first marker still cannot replace valid historical protection
+   // when its generation or prepared envelope cannot be fully verified.
+   VGBasketRecord candidate=stored; candidate.identity=124; candidate.ids[0]=43; candidate.close_identifier=43;
+   for(int stage=0;stage<4;stage++)
+     {
+      VGBasketRecord historical=stored;
+      if(stage==2) historical.ids[0]=0;
+      const int history=FileOpen(path,FILE_BIN|FILE_WRITE);
+      bool ready=history!=INVALID_HANDLE;
+      if(history!=INVALID_HANDLE) { ready=FileWriteStruct(history,historical)==sizeof(historical); FileClose(history); }
+      ZeroMemory(memory); ZeroMemory(proof); memory.last_identity=124;
+      ready=ready && VGPrepareMemoryState(path,0,12345,0,candidate,memory,proof);
+      if(stage==0 || stage==3)
+        {
+         VGMemorySeal next;
+         ready=ready && VGReadMemorySeal(path+".seal.tmp",0,12345,next);
+         next.generation=2;
+         const int marker=FileOpen(path+".seal.tmp",FILE_BIN|FILE_WRITE);
+         ready=ready && marker!=INVALID_HANDLE;
+         if(marker!=INVALID_HANDLE) { ready=FileWriteStruct(marker,next)==sizeof(next) && ready; FileClose(marker); }
+        }
+      else
+        {
+         const int damaged=FileOpen(path+".tmp",FILE_BIN|FILE_READ|FILE_WRITE);
+         ready=ready && damaged!=INVALID_HANDLE;
+         if(damaged!=INVALID_HANDLE)
+           { ready=FileSeek(damaged,0,SEEK_END) && FileWriteInteger(damaged,10)==4 && ready; FileClose(damaged); }
+        }
+      if(stage==3)
+        {
+         const int committed=FileOpen(path+".seal",FILE_BIN|FILE_WRITE);
+         ready=ready && committed!=INVALID_HANDLE;
+         if(committed!=INVALID_HANDLE) { ready=FileWriteInteger(committed,10)==4 && ready; FileClose(committed); }
+        }
+      string files[4]; files[0]=path; files[1]=path+".tmp"; files[2]=path+".seal.tmp"; files[3]=path+".seal";
+      ulong sizes[4],digests[4];
+      const int file_count=stage==3 ? 4 : 3;
+      for(int i=0;i<file_count;i++)
+        {
+         const int read=FileOpen(files[i],FILE_BIN|FILE_READ);
+         if(read==INVALID_HANDLE) { ready=false; sizes[i]=0; }
+         else { sizes[i]=FileSize(read); FileClose(read); }
+         ready=VGMemoryDigest(files[i],0,0,sizes[i],digests[i]) && ready;
+        }
+      VGInitFlatRecord(loaded); known=false; generation=0; ZeroMemory(memory); ZeroMemory(proof);
+      const bool accepted=VGLoadMemoryState(path,0,12345,generation,loaded,memory,proof,known);
+      const long expected_identity=stage==2 ? 124 : 123;
+      const ulong expected_member=stage==2 ? 43 : 42;
+      const bool retained=known && loaded.identity==expected_identity && loaded.member_count==1 &&
+            loaded.ids[0]==expected_member && loaded.volumes[0]==0.01 && loaded.levels[0]==1 &&
+            loaded.phase==VG_CLOSING && loaded.pending_level==2 && loaded.pending_order==202 &&
+            loaded.pending_deal==302 && loaded.pending_retcode==TRADE_RETCODE_TIMEOUT &&
+            loaded.close_ticket==101 && loaded.close_identifier==expected_member && loaded.close_order==201 &&
+            loaded.close_volume==0.01 && loaded.close_tag==1000 && loaded.close_retcode==TRADE_RETCODE_TIMEOUT &&
+            loaded.trailing_armed && loaded.trail_stop==100 && VGInvalidation(loaded.plan)==90 &&
+            loaded.sl_pending_ticket==101 && loaded.sl_pending_stop==100;
+      bool unchanged=stage==3 || !FileIsExist(path+".seal",0);
+      for(int i=0;i<file_count;i++)
+        {
+         const int read=FileOpen(files[i],FILE_BIN|FILE_READ);
+         if(read==INVALID_HANDLE) unchanged=false;
+         else { unchanged=FileSize(read)==sizes[i] && unchanged; FileClose(read); }
+         ulong digest=0;
+         unchanged=VGMemoryDigest(files[i],0,0,sizes[i],digest) && digest==digests[i] && unchanged;
+        }
+      Check(ready && !accepted && generation==0 && unchanged &&
+            (stage==3 ? !known && loaded.identity==0 && loaded.member_count==0 : retained),
+            stage==0 ? "Invalid first prepared generation retains validated legacy protection without writes" :
+            (stage==1 ? "Damaged first prepared envelope retains historical protection instead of uncommitted candidate facts" :
+            (stage==2 ? "Damaged prepared memory retains verified candidate basket when no valid historical primary exists" :
+                        "Committed seal corruption blocks first prepared fallback to historical protection")));
+      FileDelete(path+".tmp",0); FileDelete(path+".seal.tmp",0);
+      if(stage==3) FileDelete(path+".seal",0);
      }
    FileDelete(path,0); FileDelete(path+".tmp",0);
   }
