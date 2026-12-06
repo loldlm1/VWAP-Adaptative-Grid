@@ -62,18 +62,6 @@ bool VGCloseDealSide(const VGClosureDeal &facts,const VG_DIRECTION dir)
    return (dir==VG_BUY || dir==VG_SELL) && facts.type==(dir==VG_BUY ? DEAL_TYPE_SELL : DEAL_TYPE_BUY);
   }
 
-// Derive the order of a directly returned deal only from checked exit facts.
-// This also permits linking multiple partial deals of that same request.
-ulong VGResponseCloseOrder(const ulong deal,const ulong member,const string symbol,
-                           const long tag,const VG_DIRECTION dir)
-  {
-   if(deal==0 || member==0 || tag<=0 || !HistorySelectByPosition(member)) return 0;
-   VGClosureDeal facts; bool is_exit; string detail;
-   if(!VGReadClosureDeal(deal,member,symbol,is_exit,facts,detail) || !is_exit ||
-      facts.reason!=DEAL_REASON_EXPERT || facts.time_ms<tag || !VGCloseDealSide(facts,dir)) return 0;
-   return facts.order;
-  }
-
 bool VGClosureOrder(const ulong order,const ulong member,const string symbol,const long expected_reason)
   {
    long position,reason; string order_symbol;
