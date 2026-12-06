@@ -1186,6 +1186,102 @@ void StructuralQuoteObservationScenarios()
      }
   }
 
+void StructuralClosureTimestampScenarios()
+  {
+   // Explicit callback chronology, independent of broker request execution delay.
+   for(int side=0;side<2;side++)
+     {
+      const string label=side==0 ? "BUY" : "SELL";
+      VGStructuralMemory memory; ZeroMemory(memory);
+      VGStructuralCorridor c; ZeroMemory(c);
+      c.origin=7; c.closed_ms=1000; c.direction=side==0 ? VG_BUY : VG_SELL;
+      c.cause=VG_STRUCTURAL_SL; c.entry=100; c.invalidation=side==0 ? 90 : 110; c.rearm=side==0 ? 110 : 90;
+      VGMemoryAdd(memory,c);
+      CVGStructuralQuotes quotes; quotes.Reset();
+      MqlTick tick; ZeroMemory(tick); tick.time_msc=1000;
+      tick.bid=side==0 ? 109 : 90; tick.ask=side==0 ? 110 : 91;
+      // Flat+memory has committed at this snapshot; observing it again is the closure callback.
+      quotes.BeginTick(); quotes.Committed(c,tick);
+      quotes.Observe(tick);
+      Check(quotes.Rearm(memory,tick)==0 && !quotes.Observe(tick) && memory.count==1,
+            label+" handoff callback and cached closure snapshot cannot rearm");
+      tick.bid=111; tick.ask=110;
+      quotes.BeginTick();
+      Check(!quotes.Observe(tick) && quotes.Rearm(memory,tick)==0 && memory.count==1,
+            label+" invalid equal-time snapshot cannot rearm");
+      tick.time_msc=999; tick.bid=side==0 ? 110 : 89; tick.ask=side==0 ? 111 : 90;
+      quotes.BeginTick();
+      Check(!quotes.Observe(tick) && quotes.Rearm(memory,tick)==0 && memory.count==1,
+            label+" older recovery snapshot cannot rearm");
+      tick.time_msc=1000;
+      quotes.BeginTick();
+      const bool observed=quotes.Observe(tick);
+      Check(observed && quotes.Rearm(memory,tick)==1 && memory.count==0,
+            label+" later distinct executable quote at committed closure millisecond rearms");
+      quotes.Released(c.origin);
+      quotes.BeginTick();
+      Check(!quotes.Observe(tick) && quotes.Rearm(memory,tick)==0,
+            label+" repeated recovery snapshot cannot release twice");
+      // A fresh session cannot infer that an equal-stamp quote came after the durable close.
+      quotes.Reset(); ZeroMemory(memory); VGMemoryAdd(memory,c);
+      quotes.BeginTick();
+      Check(quotes.Observe(tick) && quotes.Rearm(memory,tick)==0 && memory.count==1,
+            label+" restored corridor rejects ambiguous equal-time recovery");
+      tick.time_msc=1001;
+      quotes.BeginTick();
+      Check(quotes.Observe(tick) && quotes.Rearm(memory,tick)==1 && memory.count==0,
+            label+" restored corridor accepts observed strictly later recovery");
+      // Two independently committed origins at one stamp keep their own closure snapshots.
+      quotes.Reset(); ZeroMemory(memory);
+      VGStructuralCorridor overlap=c; overlap.origin=8;
+      overlap.entry=side==0 ? 110 : 90; overlap.rearm=side==0 ? 120 : 80;
+      VGMemoryAdd(memory,c); VGMemoryAdd(memory,overlap);
+      tick.time_msc=1000; tick.bid=side==0 ? 109 : 90; tick.ask=side==0 ? 110 : 91;
+      quotes.BeginTick(); quotes.Committed(c,tick); quotes.Observe(tick);
+      tick.bid=side==0 ? 108 : 91; tick.ask=side==0 ? 109 : 92;
+      quotes.BeginTick(); quotes.Committed(overlap,tick); quotes.Observe(tick);
+      Check(quotes.Rearm(memory,tick)==0 && memory.count==2,
+            label+" second committed closure callback cannot release an overlapping origin");
+      tick.bid=side==0 ? 110 : 89; tick.ask=side==0 ? 111 : 90;
+      quotes.BeginTick();
+      Check(quotes.Observe(tick) && quotes.Rearm(memory,tick)==1 && memory.count==1 && memory.records[0].origin==8,
+            label+" equal-time proof releases only the independently recovered origin");
+      quotes.Released(c.origin);
+      tick.bid=side==0 ? 120 : 79; tick.ask=side==0 ? 121 : 80;
+      quotes.BeginTick();
+      Check(quotes.Observe(tick) && quotes.Rearm(memory,tick)==1 && memory.count==0,
+            label+" second equal-time origin retains its independent proof");
+      quotes.Released(overlap.origin);
+      ZeroMemory(memory); c.origin=9; VGMemoryAdd(memory,c);
+      tick.bid=side==0 ? 121 : 78; tick.ask=side==0 ? 122 : 79;
+      quotes.BeginTick();
+      Check(quotes.Observe(tick) && quotes.Rearm(memory,tick)==0 && memory.count==1,
+            label+" released proof cannot be reused by a different origin");
+      // An older independent corridor can recover while another origin commits.
+      quotes.Reset(); ZeroMemory(memory); c.origin=7; c.closed_ms=999;
+      VGMemoryAdd(memory,c); VGMemoryAdd(memory,overlap);
+      tick.time_msc=999; tick.bid=side==0 ? 109 : 90; tick.ask=side==0 ? 110 : 91;
+      quotes.BeginTick(); quotes.Committed(c,tick); quotes.Observe(tick);
+      tick.time_msc=1000; tick.bid=side==0 ? 110 : 89; tick.ask=side==0 ? 111 : 90;
+      quotes.BeginTick(); quotes.Committed(overlap,tick);
+      Check(quotes.Observe(tick) && quotes.Rearm(memory,tick)==1 && memory.count==1 && memory.records[0].origin==8,
+            label+" another origin handoff callback can recover an older independent corridor");
+      // Manage may read internal execution B after OnTick already captured outer A.
+      quotes.Reset(); ZeroMemory(memory); c.closed_ms=1000; VGMemoryAdd(memory,c);
+      MqlTick outer=tick; // A is already at R, but was read BEFORE the inner handoff quote B.
+      tick.bid=side==0 ? 109 : 90; tick.ask=side==0 ? 110 : 91;
+      quotes.BeginTick(); quotes.Committed(c,tick);
+      VGStructuralMemory speculative=memory;
+      Check(quotes.Observe(outer) && quotes.Rearm(speculative,outer)==0 && speculative.count==1,
+            label+" pre-handoff outer snapshot cannot prove equal-time recovery in the closure callback");
+      // The next callback supplies C, distinct from both A and B at the unchanged broker stamp.
+      outer.bid=side==0 ? 111 : 88; outer.ask=side==0 ? 112 : 89;
+      quotes.BeginTick();
+      Check(quotes.Observe(outer) && quotes.Rearm(memory,outer)==1 && memory.count==0,
+            label+" later callback distinct quote proves recovery after an inner handoff");
+     }
+  }
+
 void StructuralStoreScenarios()
   {
    const string path=StringFormat("VG_A03_test_%I64d_%I64u.bin",ChartID(),GetTickCount64());
@@ -2144,6 +2240,7 @@ int VGRunFoundationTests()
    ExtendedGeometryScenarios();
    StructuralMemoryScenarios();
    StructuralQuoteObservationScenarios();
+   StructuralClosureTimestampScenarios();
    StructuralStoreScenarios();
    InterruptedLegacyStoreScenarios();
    StructuralClosureScenarios();

@@ -87,7 +87,8 @@ private:
    VGBasketRecord m_record;
    VGStructuralMemory m_memory;
    VGCloseEvidence m_close_proof;
-   long m_memory_generation,m_last_memory_ms;
+   long m_memory_generation;
+   CVGStructuralQuotes m_memory_quotes;
    datetime m_closure_retry;
    string m_memory_status,m_attribution_status;
    ulong m_memory_scope;
@@ -1806,14 +1807,16 @@ private:
      }
 
    void ResearchCorridor(const string event,const VGStructuralCorridor &corridor,const int count,
-                         const double bid=EMPTY_VALUE,const double ask=EMPTY_VALUE,const long observed_ms=0)
+                         const double bid=EMPTY_VALUE,const double ask=EMPTY_VALUE,const long observed_ms=0,
+                         const bool same_ms=false)
      {
       if(!vg_research.Enabled()) return;
       vg_research.Event(event,corridor.origin,0,
          StringFormat("origin=%I64d;direction=%d;entry=%s;invalidation=%s;rearm=%s;closed_ms=%I64d;cause=%s;count=%d;observed_ms=%I64d;bid=%s;ask=%s;source=%s",
             corridor.origin,(int)corridor.direction,VGRNum(corridor.entry),VGRNum(corridor.invalidation),VGRNum(corridor.rearm),
             corridor.closed_ms,EnumToString(corridor.cause),count,observed_ms,VGRNum(bid),VGRNum(ask),
-            event=="CORRIDOR_CREATED" ? "RECONCILED_CLOSE" : (event=="CORRIDOR_RESTORED" ? "STATE_RESTORE" : "EXECUTABLE_TICK")));
+            event=="CORRIDOR_CREATED" ? "RECONCILED_CLOSE" : (event=="CORRIDOR_RESTORED" ? "STATE_RESTORE" :
+               (same_ms ? "EXECUTABLE_TICK_SAME_MS" : "EXECUTABLE_TICK"))));
      }
 
    void FinishClosure(const MqlTick &tick)
@@ -1860,7 +1863,11 @@ private:
       if(!SaveSnapshot(flat,next,cleared))
         { m_record.phase=VG_RECOVERY; MemoryStatus("STORAGE_FAILED"); Status("RECOVERY REQUIRED: close handoff not committed"); return; }
       m_memory=next; m_memory_mask_valid=false;
-      if(decision==VG_DISARM_REQUIRED) ResearchCorridor("CORRIDOR_CREATED",corridor,m_memory.count);
+      if(decision==VG_DISARM_REQUIRED)
+        {
+         m_memory_quotes.Committed(corridor,tick);
+         ResearchCorridor("CORRIDOR_CREATED",corridor,m_memory.count);
+        }
       ReportBasket();
       if(vg_research.Enabled()) vg_research.Event("RISK_RELEASED",m_record.identity,0,"reason=RECONCILED_FLAT;amount="+VGRNum(m_record.reserved_risk));
       ResetRecord(); MemoryStatus("READY");
@@ -2028,7 +2035,7 @@ public:
       m_operational_state=""; m_operational_reason=""; m_operational_identity=0;
       m_closed_count=0; m_winners=0; m_closed_net=0.0; m_worst_result=0.0;
       m_max_drawdown=0.0; m_max_exposure=0.0; m_metric_save=0; m_unprotected=false;
-      ZeroMemory(m_memory); m_memory_generation=0; m_last_memory_ms=0; m_memory_scope=0;
+      ZeroMemory(m_memory); m_memory_generation=0; m_memory_quotes.Reset(); m_memory_scope=0;
       m_memory_status="READY"; m_memory_mask_valid=false;
       ResetRecord();
       m_min=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
@@ -2112,17 +2119,21 @@ public:
    // Observe actual quote ticks independently of entry direction and regime.
    bool ObserveStructuralMemory(const MqlTick &tick)
      {
-      if(!m_io_ok || !VGObserveStructuralQuote(tick,m_last_memory_ms)) return false;
+      if(!m_io_ok || !m_memory_quotes.Observe(tick)) return false;
       if(m_memory.count==0) return false;
       bool recovery=false;
-      for(int i=0;i<m_memory.count;i++) if(VGCorridorRecovered(m_memory.records[i],tick.bid,tick.ask,tick.time_msc)) { recovery=true; break; }
+      for(int i=0;i<m_memory.count;i++) if(m_memory_quotes.Recovered(m_memory.records[i],tick)) { recovery=true; break; }
       if(!recovery) return false;
       VGStructuralMemory next=m_memory;
-      if(VGMemoryRearm(next,tick.bid,tick.ask,tick.time_msc)<=0) return false;
+      if(m_memory_quotes.Rearm(next,tick)<=0) return false;
       if(!SaveSnapshot(m_record,next,m_close_proof)) return false;
       int remaining=m_memory.count;
-      for(int i=0;i<m_memory.count;i++) if(VGCorridorRecovered(m_memory.records[i],tick.bid,tick.ask,tick.time_msc))
-         ResearchCorridor("CORRIDOR_REARMED",m_memory.records[i],--remaining,tick.bid,tick.ask,tick.time_msc);
+      for(int i=0;i<m_memory.count;i++) if(m_memory_quotes.Recovered(m_memory.records[i],tick))
+        {
+         ResearchCorridor("CORRIDOR_REARMED",m_memory.records[i],--remaining,tick.bid,tick.ask,tick.time_msc,
+                          tick.time_msc==m_memory.records[i].closed_ms);
+         m_memory_quotes.Released(m_memory.records[i].origin);
+        }
       m_memory=next; m_memory_mask_valid=false;
       return true;
      }
@@ -2164,6 +2175,7 @@ public:
    // Return true only when the tick began and remains safely flat.
    bool Manage(const MqlTick &tick)
      {
+      m_memory_quotes.BeginTick();
       const bool was_flat=Flat();
       Reconcile(tick);
       ObserveAddQuote(tick);

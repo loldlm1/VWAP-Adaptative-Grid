@@ -1,14 +1,18 @@
 # Validation and research plan
 
-## Current candidate status — 2026-12-05
+## Current candidate status — 2026-12-06
 
-The v0.5.0 candidate for Story #46 remains provisional on draft PR #57. Its immutable review baseline is `ddd09500f0dd4e173b82d2e38e640943f6cfce9c`; the A03-QA3 source checkpoint is `0d55fe3e040d97c768ff400d4c84ee2866af63c2`. The candidate is not accepted, merged, released or approved for live use.
+The v0.5.0 candidate for Story #46 remains provisional on draft PR #57. Its immutable review baseline is `ddd09500f0dd4e173b82d2e38e640943f6cfce9c`; the current same-millisecond closure/rearm correction starts from `d8fd5b3591e96a8739ee52254d9993ea7f22bb60`. The Story is not accepted, merged, released or approved for live use.
+
+- The owner [accepted the native visual QA gate](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/46#issuecomment-7456636028) for this Story and T20 #68. Earlier actual captures showed both profile labels and the grip in the flat Tester layout. The exact-width/state/interaction matrix, normal dashboard preference restart and full matched visual-on/off parity were not executed in full; acceptance does not mark those checks PASS.
+- Operational terminal restart with retained state, actual broker-side protective action under blocked storage, final independent Standards/Spec reviews against the same revision, Story acceptance and separate merge authorization remain distinct gates. The existing [Story evidence](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/46#issuecomment-7457141942) records later compilation, native checks, controls and throughput work; the older checkpoint below does not supersede it.
+
+Historical A03-QA3 evidence at `0d55fe3e040d97c768ff400d4c84ee2866af63c2`:
 
 - The owner reports both EAs compile and the cumulative native Foundation runner passes 415/415 at the A03-QA3 checkpoint. The supplied runner summary did not include a full source SHA or compiler log, so the result remains owner-reported and contextually associated with that checkpoint.
 - The focused INTRADAY QA3 export contains the new `OPERATIONAL_STATE` transitions and has normalized recorded trade-event parity with the earlier QA2 export. The CSV `source_sha` is unavailable; the exact EX5 loaded by the Strategy Tester is not cryptographically bound to the source revision.
 - The read-only host helper v2 confirms the repository and owner-confirmed active portable-MT5 `MQL5/Experts` source trees each match all 28 candidate source files after CRLF-to-LF-only normalization, with no mismatches. Both EX5 files are present, but their hashes/timestamps do not prove which binary the tester loaded or its source-to-binary provenance.
 - The Python analyzer suite passes 30/30. A separate portable C++ adapter exercised 33 storage/migration/fault scenarios successfully; those checks are supplemental and do not establish native MQL5 file ABI, operating-system crash durability or real terminal ownership/restart behavior.
-- Remaining gates include native historical binary migration, actual restart/ownership/interruption/fault/protection behavior, SCALPER and debug/visual/timeframe parity, Main/Info layout at 375/768/1440, measured throughput/output size, independent Standards and Spec reviews, and separate owner acceptance and merge authorization.
 
 ## Historical v0.1.0 baseline
 

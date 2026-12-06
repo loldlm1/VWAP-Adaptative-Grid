@@ -215,6 +215,25 @@ class ResearchTests(unittest.TestCase):
         broken = rows.copy(); broken[3] = (0,'CORRIDOR_BLOCKED',rows[3][2].replace('pivot=95','pivot=110'))
         self.assertFalse(analyze(export(broken))['integrity_ok'])
 
+    def test_corridor_same_millisecond_requires_current_run_origin_proof(self):
+        for direction, invalidation, rearm, bid, ask in ((1, 90, 110, 110, 111), (-1, 120, 90, 89, 90)):
+            a = f'origin=7;direction={direction};entry=100;invalidation={invalidation};rearm={rearm};closed_ms=1000;cause=VG_STRUCTURAL_SL'
+            rows = [(0,'RUN','schema=5'),
+                    (7,'CORRIDOR_CREATED',a+';count=1;observed_ms=0;bid=NA;ask=NA;source=RECONCILED_CLOSE'),
+                    (7,'CORRIDOR_REARMED',a+f';count=0;observed_ms=1000;bid={bid};ask={ask};source=EXECUTABLE_TICK_SAME_MS'),
+                    (0,'RUN_END','complete=1;rows=4')]
+            result = analyze(export(rows))
+            self.assertTrue(result['integrity_ok'], result['errors'])
+            for old, new in (('EXECUTABLE_TICK_SAME_MS','EXECUTABLE_TICK'),
+                             ('observed_ms=1000','observed_ms=999'),
+                             ('observed_ms=1000','observed_ms=1001'),
+                             (f'bid={bid};ask={ask}', 'bid=111;ask=110')):
+                broken = rows.copy(); broken[2] = (7,'CORRIDOR_REARMED',rows[2][2].replace(old,new))
+                self.assertFalse(analyze(export(broken))['integrity_ok'])
+            restored = rows.copy()
+            restored[1] = (7,'CORRIDOR_RESTORED',rows[1][2].replace('RECONCILED_CLOSE','STATE_RESTORE'))
+            self.assertFalse(analyze(export(restored))['integrity_ok'])
+
     def test_corridor_restore_and_origin_never_resurrect(self):
         a = 'origin=7;direction=-1;entry=100;invalidation=120;rearm=90;closed_ms=1000;cause=VG_STRUCTURAL_SL'
         rows = [(0,'RUN','schema=5'),

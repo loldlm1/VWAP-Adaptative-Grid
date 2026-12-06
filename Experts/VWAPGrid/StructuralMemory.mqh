@@ -109,6 +109,91 @@ int VGMemoryRearm(VGStructuralMemory &m,const double bid,const double ask,const 
    return removed;
   }
 
+// Session-only quote ordering; never written into a durable state envelope.
+class CVGStructuralQuotes
+  {
+private:
+   MqlTick m_last;
+   bool m_fresh;
+   int m_count;
+   VGStructuralCorridor m_origins[VG_MEMORY_CAPACITY];
+   MqlTick m_closures[VG_MEMORY_CAPACITY];
+   bool m_earlier_callback[VG_MEMORY_CAPACITY];
+public:
+   void Reset() { ZeroMemory(m_last); m_fresh=false; m_count=0; }
+   // Called once at the outer Manage boundary, never by an internal reconciliation.
+   void BeginTick()
+     {
+      m_fresh=false;
+      for(int i=0;i<m_count;i++) m_earlier_callback[i]=true;
+     }
+   void Committed(const VGStructuralCorridor &corridor,const MqlTick &tick)
+     {
+      if(!VGValidCorridor(corridor) || tick.time_msc!=corridor.closed_ms ||
+         tick.time_msc<m_last.time_msc || !VGValidQuote(tick.bid,tick.ask) || tick.bid<=0 || tick.ask<=0) return;
+      for(int i=0;i<m_count;i++) if(m_origins[i].origin==corridor.origin) return;
+      if(m_count>=VG_MEMORY_CAPACITY) return;
+      m_origins[m_count]=corridor; m_closures[m_count]=tick; m_earlier_callback[m_count++]=false;
+      m_fresh=false; // Keep the last observation: older independent origins may still recover.
+     }
+   bool Observe(const MqlTick &tick)
+     {
+      m_fresh=false;
+      if(tick.time_msc<=0 || tick.time_msc<m_last.time_msc ||
+         !VGValidQuote(tick.bid,tick.ask) || tick.bid<=0 || tick.ask<=0 ||
+         (tick.time_msc==m_last.time_msc && tick.bid==m_last.bid && tick.ask==m_last.ask)) return false;
+      int kept=0;
+      for(int i=0;i<m_count;i++) if(m_origins[i].closed_ms>=tick.time_msc)
+        {
+         m_origins[kept]=m_origins[i]; m_closures[kept]=m_closures[i];
+         m_earlier_callback[kept++]=m_earlier_callback[i];
+        }
+      m_count=kept; m_last=tick; m_fresh=true;
+      return true;
+     }
+   bool Recovered(const VGStructuralCorridor &corridor,const MqlTick &tick)
+     {
+      if(!m_fresh || tick.time_msc!=m_last.time_msc || tick.bid!=m_last.bid || tick.ask!=m_last.ask) return false;
+      if(VGCorridorRecovered(corridor,tick.bid,tick.ask,tick.time_msc)) return true;
+      if(tick.time_msc!=corridor.closed_ms || !VGValidCorridor(corridor) ||
+         !(corridor.direction==VG_BUY ? tick.bid>=corridor.rearm : tick.ask<=corridor.rearm)) return false;
+      for(int i=0;i<m_count;i++)
+        {
+         const VGStructuralCorridor c=m_origins[i];
+         if(m_earlier_callback[i] && c.origin==corridor.origin && c.closed_ms==corridor.closed_ms && c.direction==corridor.direction &&
+            c.cause==corridor.cause && c.entry==corridor.entry && c.invalidation==corridor.invalidation &&
+            c.rearm==corridor.rearm)
+            return tick.bid!=m_closures[i].bid || tick.ask!=m_closures[i].ask;
+        }
+      return false;
+     }
+   int Rearm(VGStructuralMemory &memory,const MqlTick &tick)
+     {
+      if(memory.count<0 || memory.count>VG_MEMORY_CAPACITY) return 0;
+      int kept=0,removed=0;
+      for(int i=0;i<memory.count;i++)
+        {
+         if(Recovered(memory.records[i],tick)) { removed++; continue; }
+         memory.records[kept++]=memory.records[i];
+        }
+      for(int i=kept;i<memory.count;i++) ZeroMemory(memory.records[i]);
+      memory.count=kept;
+      return removed;
+     }
+   void Released(const long origin)
+     {
+      for(int i=0;i<m_count;i++) if(m_origins[i].origin==origin)
+        {
+         for(int j=i+1;j<m_count;j++)
+           {
+            m_origins[j-1]=m_origins[j]; m_closures[j-1]=m_closures[j];
+            m_earlier_callback[j-1]=m_earlier_callback[j];
+           }
+         m_count--; return;
+        }
+     }
+  };
+
 bool VGValidateMemory(const VGStructuralMemory &m)
   {
    if(m.count<0 || m.count>VG_MEMORY_CAPACITY || m.last_handoff<0 || m.last_identity<m.last_handoff) return false;

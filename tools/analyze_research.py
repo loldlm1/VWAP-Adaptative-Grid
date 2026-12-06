@@ -107,6 +107,7 @@ def analyze(stream):
     plan_metrics = dict(explicit=0, derived=0, unknown=0, selected_entries=0, filled_entries=0)
     active_corridors = {}
     seen_origins = set()
+    created_origins = set()
     restore_count = None
     memory = dict(created=0, restored=0, rearmed=0, blocked_raw_crosses=0, active=0)
     attribution_details = Counter()
@@ -179,8 +180,12 @@ def analyze(stream):
                         raise ValueError('Invalid structural memory identity/count')
                     if event == 'CORRIDOR_REARMED':
                         bid, ask = number(fields['bid']), number(fields['ask'])
-                        if (active_corridors.get(origin) != record or fields['source'] != 'EXECUTABLE_TICK' or
-                            not 0 < bid <= ask or int(fields['observed_ms']) <= closed_ms or
+                        observed_ms = int(fields['observed_ms'])
+                        ordered = (fields['source'] == 'EXECUTABLE_TICK' and observed_ms > closed_ms)
+                        same_ms = (fields['source'] == 'EXECUTABLE_TICK_SAME_MS' and observed_ms == closed_ms and
+                                   origin in created_origins)
+                        if (active_corridors.get(origin) != record or not (ordered or same_ms) or
+                            not 0 < bid <= ask or
                             not (bid >= rearm if direction == 1 else ask <= rearm) or
                             count != len(active_corridors)-1):
                             raise ValueError('Invalid structural rearm')
@@ -201,6 +206,8 @@ def analyze(stream):
                             raise ValueError('Invalid creation count')
                         active_corridors[origin] = record
                         seen_origins.add(origin)
+                        if not restored:
+                            created_origins.add(origin)
                         memory['restored' if restored else 'created'] += 1
                 elif event == 'CORRIDOR_BLOCKED':
                     origin, direction, index, mask, count = (int(fields[k]) for k in ('origin','direction','index','mask','count'))
