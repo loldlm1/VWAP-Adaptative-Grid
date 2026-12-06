@@ -1,36 +1,39 @@
-#property version "1.040"
-#property description "VWAP Adaptive Grid v0.4.0 - integration candidate"
+#property version "1.050"
+#property description "VWAP Adaptive Grid v0.5.0 - provisional integration"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
 #include "VWAPGrid\MarketRegime.mqh"
 #include "VWAPGrid\Dashboard.mqh"
+#include "VWAPGrid\Profiles.mqh"
 
-input ENUM_TIMEFRAMES Macro_Timeframe=PERIOD_D1;
-input ENUM_TIMEFRAMES Pivot_Timeframe=PERIOD_H1;
-input ENUM_TIMEFRAMES Micro_Timeframe=PERIOD_M3;
-input VG_PIVOT_TYPE Pivot_Type=Camarilla;
-input VG_ENTRY_MODE Entry_Mode=BANDS;
+input group "Strategy & profile"
+input VG_PLANNING_POLICY Planning_Policy=ADAPTIVE_17;
+input VG_TIMEFRAME_PROFILE Timeframe_Profile=INTRADAY;
 input double Standard_Deviation=2.0;
+
+input group "Grid & risk"
+input int Max_Grid_Entries=8;
 input double Initial_Lot=0.0;
-input int Grid_Max_Levels=6;
-input int Fixed_TP_Max_Level=2;
-input int Recovery_Offset_Levels=2;
-input int Trailing_Offset_Levels=1;
-input int Invalidation_Offset_Levels=1;
-input bool Market_Regime_Filter=true;
+input double Grid_Risk_Percent=1.0;
+input double Account_Risk_Percent=4.0;
 input double Max_Grid_Loss_Money=0.0;
+
+input group "Recovery & protection"
+input int Recovery_Offset_Levels=2;
+input int Invalidation_Offset_Levels=1;
+input double Profit_Lock_Percent=50.0;
+
+input group "Operation & research"
 input ulong Magic_Number=26112801;
 input bool Show_Visuals=true;
 input bool Research_Debug=false;
-input VG_EXIT_POLICY Exit_Policy=STRUCTURAL;
-input double Profit_Lock_Percent=50.0;
-input VG_PLANNING_POLICY Planning_Policy=LEGACY_PLAN;
-input double Grid_Risk_Percent=2.0;
 
 VGConfig g_config;
 CVGMarketData g_market;
 CVGEntrySignals g_signals;
+CVGExtendedSignals g_extended_signals;
+VGExtendedLadder g_extended_ladder;
 CVGBasketEngine g_basket;
 CVGMarketRegime g_regime;
 string g_last_status="";
@@ -38,35 +41,31 @@ CVGDashboard g_dashboard;
 datetime g_research_minute=0;
 VGPivotLadder g_research_ladder;
 double g_research_bid=0.0,g_research_ask=0.0;
-bool g_research_baseline=false;
+bool g_research_baseline=false,g_research_quote_invalid=false;
 string g_research_regime="";
+long g_research_snapshot=0,g_frozen_snapshot_basket=0;
+int g_frozen_snapshot_filled=-1,g_frozen_snapshot_missed=-1;
 
 
 int OnInit()
   {
-   g_config.macro_tf=Macro_Timeframe;
-   g_config.pivot_tf=Pivot_Timeframe;
-   g_config.micro_tf=Micro_Timeframe;
-   g_config.pivot_type=Pivot_Type;
-   g_config.entry_mode=Entry_Mode;
+   ZeroMemory(g_config);
    g_config.deviation=Standard_Deviation;
    g_config.initial_lot=Initial_Lot;
-   g_config.max_levels=Grid_Max_Levels;
-   g_config.fixed_tp_max=Fixed_TP_Max_Level;
    g_config.recovery_offset=Recovery_Offset_Levels;
-   g_config.trailing_offset=Trailing_Offset_Levels;
    g_config.invalidation_offset=Invalidation_Offset_Levels;
-   g_config.regime_filter=Market_Regime_Filter;
    g_config.loss_cap=Max_Grid_Loss_Money;
    g_config.magic=Magic_Number;
    g_config.show_visuals=Show_Visuals;
-   g_config.exit_policy=Exit_Policy;
    g_config.profit_lock_percent=Profit_Lock_Percent;
-   g_config.planning_policy=Planning_Policy;
    g_config.grid_risk_percent=Grid_Risk_Percent;
-   // Fixed operational hypothesis; alternative rules remain research-only.
-   g_config.geometry_rule=COVERAGE_FIRST;
-   g_config.prefer_multi_entry=true;
+   g_config.max_grid_entries=Max_Grid_Entries;
+   g_config.account_risk_percent=Account_Risk_Percent;
+   if(!VGResolvePublicConfig(Timeframe_Profile,Planning_Policy,g_config))
+     {
+      Print("VWAP Grid: Invalid timeframe profile or planning policy");
+      return INIT_PARAMETERS_INCORRECT;
+     }
    string reason;
    if(!VGValidateConfig(g_config,reason))
      {
@@ -81,14 +80,17 @@ int OnInit()
    g_market.Reset();
    g_regime.Init(g_config);
    g_signals.Reset();
+   g_extended_signals.Reset(); ZeroMemory(g_extended_ladder);
    g_last_status="";
-   g_research_minute=0; g_research_baseline=false; g_research_regime="";
+   g_research_minute=0; g_research_baseline=false; g_research_quote_invalid=false; g_research_regime="";
+   g_research_snapshot=0; g_frozen_snapshot_basket=0; g_frozen_snapshot_filled=-1; g_frozen_snapshot_missed=-1;
    VGClearLadder(g_research_ladder);
-   if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
    vg_research.Init(Research_Debug,_Symbol,g_config);
+   if(!g_basket.Init(_Symbol,g_config)) return INIT_FAILED;
+   g_basket.ResearchCostContext();
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                     (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
-   Print("VWAP Adaptive Grid v0.4.0 integration candidate; native QA pending.");
+   Print("VWAP Adaptive Grid v0.5.0 provisional integration; native QA pending.");
    return INIT_SUCCEEDED;
   }
 
@@ -98,7 +100,9 @@ void RenderDashboard(const MqlTick &tick,const VGVWAPSnapshot &macro,
   {
    if(!g_dashboard.Due(tick.time)) return;
    VGBasketView basket;
-   g_basket.View(basket);
+   g_basket.View(basket,tick.time);
+   basket.current_extended=g_extended_ladder;
+   if(!basket.active) basket.volatility_ready=VGVolatilityReady(micro,tick.time,g_config.pivot_tf,SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE));
    const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
    const VG_DIRECTION direction=(macro.valid ?
       (midpoint>macro.value ? VG_BUY : (midpoint<macro.value ? VG_SELL : VG_NEUTRAL)) : VG_NEUTRAL);
@@ -109,6 +113,41 @@ void RenderDashboard(const MqlTick &tick,const VGVWAPSnapshot &macro,
                       g_regime.State(relevant),Standard_Deviation,signal_status);
   }
 
+void ResearchExtendedLadder(const long id,const string role,const VGExtendedLadder &ladder,const VGBasketView &view)
+  {
+   if(!vg_research.Enabled()) return;
+   const string snapshot=IntegerToString(++g_research_snapshot);
+   vg_research.Event("LADDER_SNAPSHOT",id,0,"snapshot="+snapshot+";role="+role+";anchor="+IntegerToString((long)ladder.period)+
+      ";source="+IntegerToString((long)ladder.source)+";unique="+IntegerToString(ladder.count)+
+      ";classified="+IntegerToString((int)ladder.classified)+";pivot_vwap="+VGRNum(ladder.classified ? ladder.vwap : EMPTY_VALUE)+
+      ";sigma="+VGRNum(ladder.classified ? ladder.sigma : EMPTY_VALUE)+
+      ";selected_mask="+(role=="frozen" ? IntegerToString(VGPlanMask(view.plan)) : "NA"));
+   for(int slot=0;slot<VG_EXTENDED_SLOTS;slot++)
+     {
+      const int i=ladder.slot_index[slot];
+      const bool valid=i>=0 && i<ladder.count;
+      int level=0; string use="UNSELECTED";
+      if(valid && role=="frozen")
+        {
+         if(i==view.plan.invalidation_index) use="INVALIDATION";
+         else for(int j=1;j<=view.plan.depth;j++) if(VGLevelIndex(view.plan,j)==i)
+           {
+            level=j; const int bit=1<<(j-1);
+            use=!VGLevelSelected(view.plan,j) ? "EXCLUDED" : ((view.filled_mask&bit)!=0 ? "FILLED" :
+                (j<view.deepest ? "RETIRED" : ((view.missed_mask&bit)!=0 ? "MISSED" : "READY")));
+           }
+        }
+      const double distance=valid && ladder.classified && ladder.sigma>0.0 ? MathAbs(ladder.prices[i]-ladder.vwap)/ladder.sigma : EMPTY_VALUE;
+      vg_research.Event("LADDER_LEVEL",id,slot,"snapshot="+snapshot+";role="+role+";label="+VGExtendedLabel(slot)+
+         ";entry_level="+(level>0 ? IntegerToString(level) : "NA")+";use="+(valid ? use : "INVALID")+
+         ";aliases="+(valid ? IntegerToString(ladder.alias_mask[i]) : "NA")+";distance="+VGRNum(distance)+
+         ";index="+IntegerToString(valid ? i : -1)+";price="+VGRNum(valid ? ladder.prices[i] : EMPTY_VALUE)+
+         ";class="+(valid ? EnumToString(ladder.depth[i]) : "NA")+
+         ";buy_zone="+(valid ? EnumToString(ladder.buy_zone[i]) : "NA")+
+         ";sell_zone="+(valid ? EnumToString(ladder.sell_zone[i]) : "NA"));
+     }
+  }
+
 void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
                     const VGVWAPSnapshot &micro,const VGPivotLadder &ladder,const bool flat)
   {
@@ -117,10 +156,21 @@ void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
    const datetime minute=VGAnchor(tick.time,PERIOD_M1);
    const string regimes=g_regime.State(VG_BUY)+"/"+g_regime.State(VG_SELL);
    const bool same=VGSameLadder(ladder,g_research_ladder);
-   if(minute!=g_research_minute || regimes!=g_research_regime || !same)
+   const bool market_changed=minute!=g_research_minute || regimes!=g_research_regime || !same;
+   const bool frozen_changed=g_basket.ResearchFrozenChanged(g_frozen_snapshot_basket,g_frozen_snapshot_filled,g_frozen_snapshot_missed);
+   VGBasketView view;
+   if(market_changed || frozen_changed) g_basket.View(view,tick.time);
+   if(frozen_changed)
      {
-      VGBasketView view;
-      g_basket.View(view);
+      ResearchExtendedLadder(id,"frozen",view.extended,view);
+      g_frozen_snapshot_basket=id; g_frozen_snapshot_filled=view.filled_mask; g_frozen_snapshot_missed=view.missed_mask;
+     }
+   if(market_changed || frozen_changed)
+     {
+      if(market_changed && Planning_Policy==ADAPTIVE_17) ResearchExtendedLadder(id,"current",g_extended_ladder,view);
+      if(Planning_Policy==ADAPTIVE_17 || (view.active && view.planning_policy==ADAPTIVE_17))
+         vg_research.Event("RISK_CONTEXT",id,0,"reserve="+VGRNum(view.reserved_risk)+
+            ";ceiling="+VGRNum(view.strategy_ceiling)+";add_control="+view.add_control);
       string levels="",frozen="";
       for(int i=0;i<ladder.count;i++) levels+=(i==0 ? "" : "|")+VGRNum(ladder.prices[i]);
       if(view.active)
@@ -128,6 +178,13 @@ void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
       vg_research.Event("MARKET",id,0,
          "macro="+VGRNum(macro.valid ? macro.value : EMPTY_VALUE)+";micro="+VGRNum(micro.valid ? micro.value : EMPTY_VALUE)+
          ";sigma="+VGRNum(micro.valid ? micro.sigma : EMPTY_VALUE)+
+         ";pivot_vwap="+VGRNum(micro.valid ? micro.value : EMPTY_VALUE)+
+         ";macro_anchor="+IntegerToString((long)macro.anchor)+";macro_observations="+IntegerToString(macro.observations)+
+         ";pivot_anchor="+IntegerToString((long)micro.anchor)+";pivot_observations="+IntegerToString(micro.observations)+
+         ";macro_ready="+IntegerToString((int)macro.valid)+";pivot_ready="+IntegerToString((int)micro.valid)+
+         ";cost_quality="+EnumToString(view.cost_quality)+
+         ";macro_direction="+IntegerToString(macro.valid ? (tick.bid+(tick.ask-tick.bid)*0.5>macro.value ? 1 : (tick.bid+(tick.ask-tick.bid)*0.5<macro.value ? -1 : 0)) : 0)+
+         ";market_ready="+IntegerToString((int)(macro.valid && micro.valid && ladder.count>0))+
          ";upper="+VGRNum(micro.valid ? micro.value+Standard_Deviation*micro.sigma : EMPTY_VALUE)+
          ";lower="+VGRNum(micro.valid ? micro.value-Standard_Deviation*micro.sigma : EMPTY_VALUE)+
          ";spread="+VGRNum(tick.ask-tick.bid)+";ladder="+levels+";frozen="+frozen+
@@ -167,12 +224,22 @@ void ResearchMarket(const MqlTick &tick,const VGVWAPSnapshot &macro,
          const bool sell=g_research_bid<p && tick.bid>=p;
          if(!buy && !sell) continue;
          const VG_DIRECTION dir=buy ? VG_BUY : VG_SELL;
-         const double limit=micro.value+(Entry_Mode==BANDS ? -(double)dir*Standard_Deviation*micro.sigma : 0.0);
+         const double limit=micro.value+(g_config.entry_mode==BANDS ? -(double)dir*Standard_Deviation*micro.sigma : 0.0);
          const bool macro_ok=macro.valid && (dir==VG_BUY ? midpoint>macro.value : midpoint<macro.value);
-         const bool micro_ok=micro.valid && (dir==VG_BUY ? p<limit : p>limit);
+         const bool micro_ok=(Planning_Policy==ADAPTIVE_17 ?
+            (VGExtendedEligibleMask(g_extended_ladder,dir)&(1<<i))!=0 :
+            (micro.valid && (dir==VG_BUY ? p<limit : p>limit)));
+         const bool memory_known=Planning_Policy==ADAPTIVE_17 && g_basket.StructuralMemoryReady() &&
+            i<g_extended_ladder.count && g_extended_ladder.prices[i]==p;
+         const int memory_mask=memory_known ? g_basket.StructuralBlockedMask(g_extended_ladder,dir) : 0;
+         const long origin=memory_known ? g_basket.StructuralBlockingOrigin(dir,p) : 0;
+         if(origin>0) vg_research.Event("CORRIDOR_BLOCKED",id,0,
+            StringFormat("origin=%I64d;direction=%d;pivot=%s;index=%d;mask=%d;count=%d;source=RAW_CROSS",
+                         origin,(int)dir,VGRNum(p),i,memory_mask,g_basket.StructuralCount()));
          vg_research.Event("INITIAL_CROSS",id,0,
-             StringFormat("direction=%d;pivot=%s;index=%d;can_start=%d;macro_ok=%d;micro_ok=%d;regime_allowed=%d",
-             (int)dir,VGRNum(p),i,(int)flat,(int)macro_ok,(int)micro_ok,(int)g_regime.Allowed(dir)));
+             StringFormat("direction=%d;pivot=%s;index=%d;can_start=%d;macro_ok=%d;micro_ok=%d;regime_allowed=%d;memory_blocked=%s;memory_mask=%s",
+             (int)dir,VGRNum(p),i,(int)flat,(int)macro_ok,(int)micro_ok,(int)g_regime.Allowed(dir),
+             memory_known ? IntegerToString((int)(origin>0)) : "NA",memory_known ? IntegerToString(memory_mask) : "NA"));
         }
      }
    g_research_baseline=true; g_research_bid=tick.bid; g_research_ask=tick.ask;
@@ -185,24 +252,31 @@ void OnTick()
    VGVWAPSnapshot macro,micro;
    VGPivotLadder ladder;
    VGEntrySignal signal;
-   if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask)) return;
+   if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask))
+     { g_signals.Reset(); g_extended_signals.Reset(); g_basket.ResetAddQuote(); g_research_baseline=false;
+       if(!g_research_quote_invalid && vg_research.Enabled()) vg_research.Event("QUOTE_INVALID",g_basket.ResearchId(),0,"reason=UNAVAILABLE_OR_INVALID;quote=NA");
+       g_research_quote_invalid=true; return; }
    vg_research.Tick(tick);
+   if(g_research_quote_invalid && vg_research.Enabled()) vg_research.Event("QUOTE_RESTORED",g_basket.ResearchId(),0,"reason=VALID_EXECUTABLE_QUOTE");
+   g_research_quote_invalid=false;
    const bool can_start=g_basket.Manage(tick);
+   if(g_basket.ObserveStructuralMemory(tick)) g_extended_signals.Reset();
    g_regime.Refresh(_Symbol,tick.time);
    g_basket.ObserveRegime(g_regime.State(g_basket.Direction())=="FREEZE");
    ZeroMemory(macro); ZeroMemory(micro); ZeroMemory(ladder);
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
-      g_signals.Reset();
-      g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
-      if(!can_start && macro.valid)
-         g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
+      g_signals.Reset(); g_extended_signals.Reset(); ZeroMemory(g_extended_ladder);
+      g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),false);
+      if(Planning_Policy!=ADAPTIVE_17 && !can_start && macro.valid)
+         g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),false);
       else g_basket.PauseAdds();
       if(g_last_status!="MARKET DATA UNAVAILABLE")
         {
          g_last_status="MARKET DATA UNAVAILABLE";
          Print("VWAP Grid: ",g_last_status);
         }
+      g_basket.ResearchOperationalState(tick);
       ResearchMarket(tick,macro,micro,ladder,can_start);
       RenderDashboard(tick,macro,micro,ladder,g_last_status);
       return;
@@ -212,16 +286,25 @@ void OnTick()
    const double midpoint=tick.bid+(tick.ask-tick.bid)*0.5;
    const VG_DIRECTION macro_direction=(midpoint>macro.value ? VG_BUY :
                                         (midpoint<macro.value ? VG_SELL : VG_NEUTRAL));
-   g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,Entry_Mode,Standard_Deviation,
-                      can_start && g_regime.Allowed(macro_direction),signal);
-   g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()));
+   if(Planning_Policy==ADAPTIVE_17)
+     {
+      g_market.ExtendedSnapshot(g_extended_ladder);
+      g_extended_signals.Evaluate(tick.bid,tick.ask,macro,g_extended_ladder,
+                                 can_start && g_basket.EntryReady() && g_regime.Allowed(macro_direction),signal,
+                                 g_basket.StructuralBlockedMask(g_extended_ladder,macro_direction));
+     }
+   else g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,g_config.entry_mode,Standard_Deviation,
+                           can_start && g_regime.Allowed(macro_direction),signal);
+   const bool market_ready=Planning_Policy!=ADAPTIVE_17 || g_extended_ladder.classified;
+   g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),market_ready);
    if(can_start && signal.direction!=VG_NEUTRAL)
      {
       VGRegimeDecision context; ZeroMemory(context);
-      if(vg_research.Enabled()) g_regime.Snapshot(signal.direction,context);
-      g_basket.Start(tick,signal,ladder,micro,context);
+      if(vg_research.Enabled() || Planning_Policy==ADAPTIVE_17) g_regime.Snapshot(signal.direction,context);
+      g_basket.Start(tick,signal,ladder,micro,context,g_extended_ladder);
      }
-   else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()));
+   else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()) &&
+                                                market_ready,g_regime.State(g_basket.Direction()),market_ready);
    if(!MQLInfoInteger(MQL_OPTIMIZATION) &&
       (signal.direction!=VG_NEUTRAL || signal.reason!=g_last_status))
       PrintFormat("VWAP Grid: %s | direction=%s pivot=%s quote=%s",
@@ -229,6 +312,7 @@ void OnTick()
                   signal.pivot_index>=0 ? DoubleToString(signal.pivot,_Digits) : "n/a",
                   signal.pivot_index>=0 ? DoubleToString(signal.quote,_Digits) : "n/a");
    g_last_status=signal.reason;
+   g_basket.ResearchOperationalState(tick);
    ResearchMarket(tick,macro,micro,ladder,can_start);
    RenderDashboard(tick,macro,micro,ladder,g_last_status);
   }
@@ -247,5 +331,5 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &
 
 void OnChartEvent(const int id,const long &lparam,const double &dparam,const string &sparam)
   {
-   g_dashboard.Event(id,sparam);
+   g_dashboard.Event(id,lparam,dparam,sparam);
   }

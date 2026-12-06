@@ -2,6 +2,7 @@
 #define VWAP_GRID_MARKET_DATA_MQH
 #include "VWAP.mqh"
 #include "Pivots.mqh"
+#include "ExtendedGeometry.mqh"
 
 // Native adapter: one M1 history window feeds both anchored accumulators.
 // The current M1 bar is read only as a synchronization sentinel, not a sample.
@@ -10,6 +11,7 @@ class CVGMarketData
 private:
    VGVWAPPair m_pair;
    VGPivotLadder m_ladder;
+   VGExtendedLadder m_extended;
    MqlRates m_rates[];
    MqlRates m_checkpoint;
    datetime m_minute,m_first,m_last_attempt,m_pivot_first;
@@ -77,7 +79,14 @@ private:
          bars[1].time!=anchor ||
          (datetime)SeriesInfoInteger(symbol,c.pivot_tf,SERIES_LASTBAR_DATE)!=anchor) return false;
       const double tick_size=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE);
-      if(!VGBuildLadder(bars[0],anchor,c.pivot_type,tick_size,m_ladder)) return false;
+      if(c.planning_policy==ADAPTIVE_17)
+        {
+         if(!VGBuildExtendedLadder(bars[0],anchor,tick_size,m_extended)) return false;
+         VGClearLadder(m_ladder);
+         m_ladder.period=m_extended.period; m_ladder.source=m_extended.source; m_ladder.count=m_extended.count;
+         for(int i=0;i<m_ladder.count;i++) m_ladder.prices[i]=m_extended.prices[i];
+        }
+      else if(!VGBuildLadder(bars[0],anchor,c.pivot_type,tick_size,m_ladder)) return false;
       m_pivot_first=(datetime)SeriesInfoInteger(symbol,c.pivot_tf,SERIES_FIRSTDATE);
       m_pivot_count=SeriesInfoInteger(symbol,c.pivot_tf,SERIES_BARS_COUNT);
       m_pivots_loaded=true;
@@ -90,6 +99,7 @@ public:
      {
       VGResetPair(m_pair);
       VGClearLadder(m_ladder);
+      ZeroMemory(m_extended);
       ZeroMemory(m_checkpoint);
       ArraySetAsSeries(m_rates,false);
       m_minute=0;
@@ -102,6 +112,8 @@ public:
       m_have_checkpoint=false;
       m_pivots_loaded=false;
      }
+
+   void ExtendedSnapshot(VGExtendedLadder &out) { out=m_extended; }
 
    bool Refresh(const string symbol,const VGConfig &c,const datetime now,
                 VGVWAPSnapshot &macro,VGVWAPSnapshot &micro,VGPivotLadder &ladder)
@@ -146,6 +158,8 @@ public:
         }
       if(!macro.valid || !micro.valid || !m_pivots_loaded) return false;
       ladder=m_ladder;
+      if(c.planning_policy==ADAPTIVE_17)
+         VGClassifyExtended(micro,now,c.pivot_tf,c.deviation,m_extended);
       return true;
      }
   };

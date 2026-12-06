@@ -4,11 +4,21 @@
 
 struct VGPlanV6
   {
-   VGPivotLadder ladder;
+   VGLegacyPivotLadder ladder;
    VG_DIRECTION direction;
    int start;
    int depth;
    int invalidation_index;
+  };
+
+struct VGPlanV7
+  {
+   VGLegacyPivotLadder ladder;
+   VG_DIRECTION direction;
+   int start;
+   int depth;
+   int invalidation_index;
+   int selected_mask;
   };
 
 struct VGPlan
@@ -70,7 +80,10 @@ bool VGValidGeometry(const VGPlan &plan)
 void VGUpgradePlan(const VGPlanV6 &old,VGPlan &out)
   {
    ZeroMemory(out);
-   out.ladder=old.ladder;
+   out.ladder.period=old.ladder.period;
+   out.ladder.source=old.ladder.source;
+   out.ladder.count=old.ladder.count;
+   for(int i=0;i<VG_LEGACY_MAX_PIVOTS;i++) out.ladder.prices[i]=old.ladder.prices[i];
    out.direction=old.direction;
    out.start=old.start;
    out.depth=old.depth;
@@ -90,7 +103,7 @@ bool VGBuildPlan(const VGPivotLadder &ladder,const VGEntrySignal &signal,
                  const VGConfig &config,VGPlan &out)
   {
    ZeroMemory(out);
-   if(ladder.count<2 || ladder.count>VG_MAX_PIVOTS ||
+   if(ladder.count<2 || ladder.count>VG_LEGACY_MAX_PIVOTS ||
       signal.pivot_index<0 || signal.pivot_index>=ladder.count ||
       (signal.direction!=VG_BUY && signal.direction!=VG_SELL) ||
       signal.pivot!=ladder.prices[signal.pivot_index]) return false;
@@ -123,7 +136,7 @@ bool VGBuildGeometry(const VGPivotLadder &ladder,const VGEntrySignal &signal,
   {
    ZeroMemory(out);
    if(mask<=0 || (mask&1)==0 || (mask&~((1<<VG_MAX_PIVOTS)-1))!=0 ||
-      ladder.count<2 || ladder.count>VG_MAX_PIVOTS ||
+      ladder.count<2 || ladder.count>VG_LEGACY_MAX_PIVOTS ||
       signal.pivot_index<0 || signal.pivot_index>=ladder.count ||
       (signal.direction!=VG_BUY && signal.direction!=VG_SELL) ||
       signal.pivot!=ladder.prices[signal.pivot_index] ||

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0 — provisional integration (not released)
+
+- Current QA status (2026-12-06): the owner [accepted the native visual gate](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/46#issuecomment-7456636028) for Story #46/T20 #68. Actual earlier flat Tester captures showed both profiles and the grip. The exact-width/state/interaction matrix, normal dashboard preference restart and full visual-on/off parity were not executed in full and are not reported PASS. Historical pending visual statements below are superseded by this acceptance; operational terminal restart, real protective-action evidence, independent reviews, Story acceptance and separate merge authorization remain distinct gates.
+- AC22: recognize a distinct later valid executable quote at the committed closure millisecond only with transient proof for that exact newly committed origin and closure snapshot. Reject closure callbacks for the newly committed origin, cached/repeated or older/invalid quotes and ambiguous equal-time recovery after restart. Preserve durable state and CSV shape, exact broker timestamps, persist-before-release and the approved 100 ms Tester execution delay; the existing source field marks only proven same-millisecond releases.
+
+- Story #46: explicit profile resolution and extended Camarilla geometry, deterministic subset planning, budget/reservation and recovery/protection changes.
+- Extend state migration and research schema; add a preset migration CLI and research integrity analyzer; retain one cumulative native runner.
+- Activate approved profile, ADAPTIVE_17, adaptive exit and risk defaults in the research candidate; original missing-cost evidence gate (superseded by #59). Add scoped tester-only cost evidence, preserved risk reservation, pre-send recheck, and extended telemetry integrity diagnostics. The v0.4.0 acceptance remains historical and is not candidate evidence; historical A03-QA3 evidence is summarized below.
+
+- #58: owner-approved input contraction (27 to 14, four groups), two profiles without public overrides, internal legacy defaults for new baskets and explicit lossy-preset normalization. Retain historical serialized state and active-basket protections. The owner-reported 211/211 at f71456b is historical pre-#58 evidence; the later A03-QA3 candidate has a separate owner-reported 415/415 cumulative native result. The actual Reset/input UI check remains pending.
+
+- #59: adaptive commission/fee learning by entry and exit, explicit provisional cold start with minimum-volume singleton, no tariff prerequisite, unchanged hard protection and risk checks; reject invalid history, count paid ledger charges once. Add cost-quality and search-scope telemetry and backward-compatible parser checks. The pure cost/model scenarios are included in the later owner-reported 415/415 cumulative runner; broker-history, actual charge and operational cost behavior remain subject to native QA.
+
+- #60: compact operational Main with secondary Info, selected-entry count, distinct estimated broker lock and background chart overlays; prioritize selected entries and protective levels without changing prices or decisions. Native visual and trade parity pending.
+
+- #61: additive selected-entry close metrics and backward-compatible validation/reconstruction of historical sparse geometry. Preserve historical depth-based fields, no trading changes. The QA3 INTRADAY export now confirms additive operational telemetry and recorded trade-event parity; SCALPER, debug/visual/timeframe controls and actual dashboard layout remain pending.
+
+- A03 (#62–#67): provisional structural memory, qualified durable close/rearm handoff, initially schema-9 envelope retaining schema-8 payload, frozen-regime additions with valid opposite Macro, additive research lifecycle diagnostics and Info rows. QA2 subsequently extends the durable envelope to schema 10 with schema-9 migration. Preserve 14 inputs and the risk/selector/protection contract; remaining native persistence/fault/restart/ownership/protection, visual/parity and independent gates remain pending.
+
+- A03-QA2: preserve exact owned request/response evidence across confirmed structural and nonstructural partial closes; checked schema-10 envelope with schema-9 reader/migration, no guessed attribution or receipt eviction, additive diagnostics and independent small-domain planner reference vectors. Unchanged selector, 14 inputs and risk rules. The later QA3 owner report supersedes the compile/runner status; native SCALPER, persistence/fault/restart/ownership/protection, visual/parity, throughput and independent review remain pending.
+
+- A03-QA3 (#66/#67): read-only current operational status and transition-only schema-5 diagnostics distinguish temporary deal-history reconciliation from genuine recovery, with unsafe/closing/overrun priority. Retain historical STATUS and all trading/persistence rules. The owner reports both EAs compile and 415/415 cumulative native checks pass; the focused INTRADAY export contains transition telemetry and normalized trade-event parity. Exact tester-loaded EX5 provenance remains unproven. Native operational persistence/ownership/restart/fault/protection, SCALPER and debug/visual/timeframe controls, actual layout/throughput and independent review remain pending.
+
 ## 0.4.0 — owner-accepted experimental baseline (2026-11-29)
 
 - #33: one chart-attachable native test EA delegates to one internally organized cumulative test include; preserve all 144 baseline assertions and add geometry, migration, feasibility and selection vectors (177 source checks; owner-reported 177/177 at pre-contraction revision db3d381).
