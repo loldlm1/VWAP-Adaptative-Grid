@@ -6,6 +6,10 @@
 // monetary valuation; deterministic test vectors can supply a known curve.
 class CVGExitProjection
   {
+protected:
+   virtual bool GrossProfit(const VGExposure &leg,const double price,double &gross)
+     { return VGProjectedProfit(symbol,direction,leg.volume,leg.price,price,gross); }
+
 public:
    string symbol;
    VG_DIRECTION direction;
@@ -21,8 +25,7 @@ public:
       for(int i=0;i<count;i++)
         {
          double gross;
-         if(!VGValidNumber(legs[i].swap) ||
-            !VGProjectedProfit(symbol,direction,legs[i].volume,legs[i].price,price,gross))
+         if(!VGValidNumber(legs[i].swap) || !GrossProfit(legs[i],price,gross))
             return false;
          net+=gross+legs[i].swap-legs[i].volume*cost;
         }
@@ -289,8 +292,41 @@ VG_TARGET_STATUS VGExitTarget17(CVGExitProjection &projection,const VGPlan &plan
    return VG_TARGET_NONE;
   }
 
+class CVGActivationTarget17
+  {
+private:
+   long m_identity;
+   int m_deepest;
+   double m_ledger,m_cost,m_price;
+   VG_TARGET_STATUS m_status;
+
+public:
+   void Reset()
+     { m_identity=0; m_status=VG_TARGET_UNAVAILABLE; m_price=EMPTY_VALUE; }
+
+   VG_TARGET_STATUS Status() { return m_status; }
+   double Price() { return m_price; }
+
+   bool ReadyForView(const long identity,const int deepest,const double ledger,const double cost)
+     {
+      return m_identity==identity && m_status==VG_TARGET_READY && m_deepest==deepest &&
+             m_ledger==ledger && m_cost==cost;
+     }
+
+   void Refresh(CVGExitProjection &projection,const VGPlan &plan,const int deepest,
+                const VG_COST_QUALITY quality,const long identity)
+     {
+      if(quality==VG_COST_UNAVAILABLE) { Reset(); return; }
+      // Native account-currency profit can change with market conditions even
+      // when exposure and costs are unchanged. Revalue the frozen references.
+      m_identity=identity; m_deepest=deepest;
+      m_ledger=projection.ledger; m_cost=projection.cost;
+      m_status=VGExitTarget17(projection,plan,deepest,m_price);
+     }
+  };
+
 // ADAPTIVE_17 uses only real favorable references and the full modeled
-// monetary floor. The caller caches the target on exposure/ledger changes.
+// monetary floor. The caller supplies the target from the current valuation.
 void VGAdaptiveExit17AtTarget(CVGExitProjection &projection,const VGPlan &plan,const int deepest,
                               const VG_COST_QUALITY quality,const double percent,const VGExitMarket &m,
                               const VGExitState &prior,const VG_TARGET_STATUS target_status,

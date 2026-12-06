@@ -1787,6 +1787,54 @@ void ExtendedExitScenarios()
          "Real structural trailing stops at last reference while money lock can progress");
   }
 
+class CVGTestNativeExitProjection : public CVGExitProjection
+  {
+public:
+   double conversion;
+
+protected:
+   virtual bool GrossProfit(const VGExposure &leg,const double price,double &gross)
+     {
+      gross=(double)direction*(price-leg.price)*leg.volume*conversion;
+      return VGValidNumber(gross);
+     }
+  };
+
+void ActivationTargetValuationScenarios()
+  {
+   CVGTestNativeExitProjection projection;
+   projection.direction=VG_BUY; projection.ledger=-40.0; projection.cost=5.0; projection.count=1;
+   ZeroMemory(projection.legs[0]);
+   projection.legs[0].identifier=1; projection.legs[0].volume=1.0;
+   projection.legs[0].price=100.0; projection.legs[0].swap=-5.0;
+   VGPlan plan; ZeroMemory(plan); plan.direction=VG_BUY; plan.start=1; plan.depth=1;
+   plan.ladder.count=4; plan.ladder.prices[0]=95.0; plan.ladder.prices[1]=100.0;
+   plan.ladder.prices[2]=110.0; plan.ladder.prices[3]=120.0; plan.invalidation_index=0;
+   CVGActivationTarget17 target;
+   target.Reset();
+   // The fixed ledger, exit cost and swap subtract 50 at either reference.
+   projection.conversion=2.0;
+   target.Refresh(projection,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_NONE && target.Price()==EMPTY_VALUE,
+         "BUY account valuation initially leaves both frozen references nonpositive");
+   projection.conversion=6.0;
+   target.Refresh(projection,plan,1,VG_COST_KNOWN,42);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==110.0,
+         "BUY account valuation finds nearest positive reference after no target");
+
+   projection.direction=VG_SELL; plan.direction=VG_SELL; plan.start=2; plan.invalidation_index=3;
+   plan.ladder.prices[0]=80.0; plan.ladder.prices[1]=90.0;
+   plan.ladder.prices[2]=100.0; plan.ladder.prices[3]=105.0;
+   projection.conversion=3.0;
+   target.Refresh(projection,plan,1,VG_COST_KNOWN,43);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==80.0,
+         "SELL account valuation initially qualifies only the farther reference");
+   projection.conversion=6.0;
+   target.Refresh(projection,plan,1,VG_COST_KNOWN,43);
+   Check(target.Status()==VG_TARGET_READY && target.Price()==90.0,
+         "SELL account valuation replaces a farther target with the nearest positive reference");
+  }
+
 void CostEvidenceScenarios()
   {
    VGCostEvidence e;
@@ -1922,6 +1970,7 @@ int VGRunFoundationTests()
    ExtendedPlanningScenarios();
    PlannerOracleScenarios();
    ExtendedExitScenarios();
+   ActivationTargetValuationScenarios();
    CostEvidenceScenarios();
    AdaptiveCostScenarios();
    WeightedObservations();

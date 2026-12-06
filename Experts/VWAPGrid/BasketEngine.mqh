@@ -114,12 +114,7 @@ private:
    long m_risk_ms,m_remaining_ms;
    long m_opportunity;
    string m_risk_state,m_target_state;
-   long m_target_identity;
-   int m_target_deepest,m_target_count;
-   VG_COST_QUALITY m_target_quality;
-   double m_target_ledger,m_target_cost,m_target_price;
-   VG_TARGET_STATUS m_target_status;
-   VGExposure m_target_legs[VG_MAX_MEMBERS];
+   CVGActivationTarget17 m_target;
    bool m_remaining_stale,m_risk_overrun;
 
    ulong Hash(const string value)
@@ -171,8 +166,7 @@ private:
       m_research_exit=""; m_research_previous=false; m_research_id=0; m_shadow_seen=0;
       m_actual_risk=EMPTY_VALUE; m_remaining_risk=EMPTY_VALUE;
       m_risk_ms=0; m_remaining_ms=0; m_remaining_stale=true; m_risk_overrun=false;
-      m_risk_state=""; m_target_state=""; m_target_identity=0;
-      m_target_status=VG_TARGET_UNAVAILABLE; m_target_price=EMPTY_VALUE; m_target_count=0;
+      m_risk_state=""; m_target_state=""; m_target.Reset();
      }
 
    bool SaveSnapshot(const VGBasketRecord &record,const VGStructuralMemory &memory,const VGCloseEvidence &proof)
@@ -1647,8 +1641,7 @@ private:
       VG_TARGET_STATUS target_status=VG_TARGET_NONE;
       if(adaptive17)
         {
-         // Observational valuation must not populate or invalidate the live
-         // target cache. Freeze no future fills or execution assumptions.
+         // Observational valuation uses independent exposure and no future fills.
          double target;
          target_status=VGExitTarget17(p,m_record.plan,m_record.deepest,target);
          VGAdaptiveExit17AtTarget(p,m_record.plan,m_record.deepest,m_cost_quality,50.0,m,prior,
@@ -1676,25 +1669,6 @@ private:
          m_record.loss_cap,m_cost_known,p,tick,m_record.planning_policy);
      }
 
-   void RefreshAdaptiveTarget(CVGExitProjection &projection)
-     {
-      if(!CostUsable() || !m_reconciled || m_dirty || !m_net_known)
-        { m_target_identity=0; m_target_status=VG_TARGET_UNAVAILABLE; m_target_price=EMPTY_VALUE; return; }
-      bool same=m_target_identity==m_record.identity && m_target_deepest==m_record.deepest &&
-                m_target_quality==m_cost_quality && m_target_count==projection.count &&
-                m_target_ledger==projection.ledger && m_target_cost==projection.cost;
-      if(same) for(int i=0;i<projection.count;i++)
-         if(m_target_legs[i].identifier!=projection.legs[i].identifier || m_target_legs[i].volume!=projection.legs[i].volume ||
-            m_target_legs[i].price!=projection.legs[i].price || m_target_legs[i].swap!=projection.legs[i].swap)
-           { same=false; break; }
-      // A failed valuation is retried rather than cached forever.
-      if(same && m_target_status!=VG_TARGET_UNAVAILABLE) return;
-      m_target_identity=m_record.identity; m_target_deepest=m_record.deepest; m_target_quality=m_cost_quality;
-      m_target_count=projection.count; m_target_ledger=projection.ledger; m_target_cost=projection.cost;
-      for(int i=0;i<projection.count;i++) m_target_legs[i]=projection.legs[i];
-      m_target_status=VGExitTarget17(projection,m_record.plan,m_record.deepest,m_target_price);
-     }
-
    void ManageAdaptive(const MqlTick &tick,const double quote)
      {
       if(m_live_count<=0 || !m_reconciled || m_dirty || !m_net_known) return;
@@ -1712,22 +1686,23 @@ private:
       VGExitDecision decision;
       if(m_record.planning_policy==ADAPTIVE_17)
         {
-         RefreshAdaptiveTarget(projection);
+         m_target.Refresh(projection,m_record.plan,m_record.deepest,m_cost_quality,m_record.identity);
          VGAdaptiveExit17AtTarget(projection,m_record.plan,m_record.deepest,m_cost_quality,
-                          m_record.profit_lock_percent,market,prior,m_target_status,m_target_price,decision);
+                          m_record.profit_lock_percent,market,prior,m_target.Status(),m_target.Price(),decision);
         }
       else VGAdaptiveExit(projection,m_record.plan,m_record.deepest,m_record.executed,
                           m_record.fixed_tp_max,m_record.trailing_offset,m_cost_known,
                           m_record.profit_lock_percent,market,prior,decision);
       if(m_record.planning_policy==ADAPTIVE_17 && vg_research.Enabled())
         {
-         const string target_state=EnumToString(m_cost_quality)+"|"+EnumToString(m_target_status)+"|"+VGRNum(decision.target);
+         const VG_TARGET_STATUS status=m_target.Status();
+         const string target_state=EnumToString(m_cost_quality)+"|"+EnumToString(status)+"|"+VGRNum(decision.target);
          if(target_state!=m_target_state)
            {
             m_target_state=target_state;
             vg_research.Event("ADAPTIVE17_TARGET",m_record.identity,0,
-               "state="+(m_target_status==VG_TARGET_UNAVAILABLE ? "UNAVAILABLE" :
-                   (m_target_status==VG_TARGET_READY ? "POSITIVE_REFERENCE" : "NO_POSITIVE_NET_TARGET"))+
+               "state="+(status==VG_TARGET_UNAVAILABLE ? "UNAVAILABLE" :
+                   (status==VG_TARGET_READY ? "POSITIVE_REFERENCE" : "NO_POSITIVE_NET_TARGET"))+
                ";target="+VGRNum(decision.target)+";quality="+EnumToString(m_cost_quality)+
                ";current_net="+VGRNum(decision.current_net));
            }
@@ -2693,9 +2668,8 @@ public:
          if(m_record.planning_policy==ADAPTIVE_17)
            {
             out.tp_valid=m_reconciled && !m_dirty && CostUsable() && m_record.pending_level==0 &&
-                         m_target_identity==m_record.identity && m_target_status==VG_TARGET_READY &&
-                         m_target_deepest==m_record.deepest && m_target_cost==m_cost && m_target_ledger==m_deal_net;
-            if(out.tp_valid) out.tp=m_target_price;
+                         m_target.ReadyForView(m_record.identity,m_record.deepest,m_deal_net,m_cost);
+            if(out.tp_valid) out.tp=m_target.Price();
            }
          else out.tp_valid=FixedTarget(0.0,0.0,m_record.deepest,out.tp);
          if(out.tp_valid && !Project(out.tp,0.0,0.0,out.tp_net)) out.tp_net=EMPTY_VALUE;
