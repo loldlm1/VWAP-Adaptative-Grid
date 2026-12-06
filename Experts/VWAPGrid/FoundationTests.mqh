@@ -13,6 +13,7 @@
 #include "ExtendedPlanning.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
+#include "CloseReconciliation.mqh"
 #include "OperationalState.mqh"
 
 // --- Shared assertions and fixtures ---
@@ -1185,6 +1186,78 @@ void StructuralStoreScenarios()
    FileDelete(path+".seal",0); FileDelete(path+".tmp",0); FileDelete(path+".seal.tmp",0);
   }
 
+void InterruptedLegacyStoreScenarios()
+  {
+   const string path=StringFormat("VG_A03_legacy_interrupt_%I64d_%I64u.bin",ChartID(),GetTickCount64());
+   VGBasketRecord stored,loaded; VGInitFlatRecord(stored); VGInitFlatRecord(loaded);
+   stored.phase=VG_CLOSING; stored.identity=123;
+   stored.plan.direction=VG_BUY; stored.plan.start=2; stored.plan.depth=2;
+   stored.plan.invalidation_index=0; stored.plan.ladder.count=4;
+   for(int i=0;i<4;i++) stored.plan.ladder.prices[i]=90.0+5.0*i;
+   stored.base_lot=0.01; stored.fixed_tp_max=2; stored.recovery_offset=2; stored.trailing_offset=1;
+   stored.executed=1; stored.deepest=1; stored.reached=1; stored.filled_mask=1; stored.member_count=1;
+   stored.ids[0]=42; stored.volumes[0]=0.01; stored.levels[0]=1;
+   stored.pending_level=2; stored.pending_order=202; stored.pending_time=1; stored.pending_deal=302;
+   stored.pending_retcode=TRADE_RETCODE_TIMEOUT;
+   stored.close_ticket=101; stored.close_identifier=42; stored.close_order=201;
+   stored.close_volume=0.01; stored.close_time=1; stored.close_tag=1000; stored.close_retcode=TRADE_RETCODE_TIMEOUT;
+   stored.trailing_armed=true; stored.trail_stop=100; stored.trail_reached=1;
+   stored.sl_pending_ticket=101; stored.sl_pending_stop=100;
+   const int primary=FileOpen(path,FILE_BIN|FILE_WRITE);
+   bool written=primary!=INVALID_HANDLE;
+   if(written) { written=FileWriteStruct(primary,stored)==sizeof(stored); FileClose(primary); }
+   const int pending=FileOpen(path+".tmp",FILE_BIN|FILE_WRITE);
+   written=written && pending!=INVALID_HANDLE;
+   if(pending!=INVALID_HANDLE) { FileWriteInteger(pending,10); FileClose(pending); }
+   ulong original_digest=0,pending_digest=0,original_after=0,pending_after=0;
+   written=written && VGValidateBasketRecord(stored) && VGMemoryDigest(path,0,0,sizeof(stored),original_digest) &&
+           VGMemoryDigest(path+".tmp",0,0,4,pending_digest);
+   Check(written,"Interrupted legacy fixture has valid ownership, stop geometry and pending execution facts");
+   VGStructuralMemory memory; VGCloseEvidence proof; ZeroMemory(memory); ZeroMemory(proof);
+   long generation=0; bool known=false;
+   const bool admitted=VGLoadMemoryState(path,0,12345,generation,loaded,memory,proof,known);
+   Check(written && !admitted && known && generation==0 && loaded.identity==123 && loaded.member_count==1 &&
+         loaded.ids[0]==42 && loaded.volumes[0]==0.01 && loaded.levels[0]==1 && loaded.phase==VG_CLOSING &&
+         loaded.pending_level==2 && loaded.pending_order==202 && loaded.pending_time==1 && loaded.pending_deal==302 &&
+         loaded.pending_retcode==TRADE_RETCODE_TIMEOUT && loaded.close_ticket==101 && loaded.close_identifier==42 &&
+         loaded.close_order==201 && loaded.close_volume==0.01 && loaded.close_time==1 && loaded.close_tag==1000 &&
+         loaded.close_retcode==TRADE_RETCODE_TIMEOUT && loaded.trailing_armed && loaded.trail_stop==100 &&
+         VGInvalidation(loaded.plan)==90 && loaded.sl_pending_ticket==101 && loaded.sl_pending_stop==100 &&
+         VGMemoryDigest(path,0,0,sizeof(stored),original_after) && original_after==original_digest &&
+         VGMemoryDigest(path+".tmp",0,0,4,pending_after) && pending_after==pending_digest &&
+         !FileIsExist(path+".seal",0) && !FileIsExist(path+".seal.tmp",0),
+         "Interrupted legacy migration blocks admission and preserves validated protection and execution intents without writes");
+   for(int fault=0;fault<3;fault++)
+     {
+      stored.ids[0]=fault==0 ? 0 : 42;
+      const int damaged=FileOpen(path,FILE_BIN|FILE_WRITE);
+      bool ready=damaged!=INVALID_HANDLE;
+      if(ready) { ready=FileWriteStruct(damaged,stored)==sizeof(stored); FileClose(damaged); }
+      const string marker=path+(fault==1 ? ".seal" : ".seal.tmp");
+      if(fault>0)
+        {
+         const int unreadable=FileOpen(marker,FILE_BIN|FILE_WRITE);
+         ready=ready && unreadable!=INVALID_HANDLE;
+         if(unreadable!=INVALID_HANDLE) { FileWriteInteger(unreadable,10); FileClose(unreadable); }
+        }
+      ulong marker_digest=0,marker_after=0;
+      ready=ready && VGMemoryDigest(path,0,0,sizeof(stored),original_digest) &&
+            (fault==0 || VGMemoryDigest(marker,0,0,4,marker_digest));
+      VGInitFlatRecord(loaded); known=false; generation=0;
+      const bool accepted=VGLoadMemoryState(path,0,12345,generation,loaded,memory,proof,known);
+      Check(ready && !accepted && !known && loaded.identity==0 && loaded.member_count==0 && generation==0 &&
+            VGMemoryDigest(path,0,0,sizeof(stored),original_after) && original_after==original_digest &&
+            VGMemoryDigest(path+".tmp",0,0,4,pending_after) && pending_after==pending_digest &&
+            (fault==0 ? !FileIsExist(path+".seal",0) && !FileIsExist(path+".seal.tmp",0) :
+             VGMemoryDigest(marker,0,0,4,marker_after) && marker_after==marker_digest),
+            fault==0 ? "Invalid legacy primary cannot supply invented protection during interruption" :
+            (fault==1 ? "Unreadable committed seal never falls back to legacy protection" :
+                        "Unreadable prepared seal never falls back to legacy protection"));
+      if(fault>0) FileDelete(marker,0);
+     }
+   FileDelete(path,0); FileDelete(path+".tmp",0);
+  }
+
 void StructuralClosureScenarios()
   {
    Check(VGDisarmDecision(true,true,-1.0,VG_STRUCTURAL_SL)==VG_DISARM_REQUIRED &&
@@ -1260,6 +1333,116 @@ void CloseReceiptFixture(VGBasketRecord &record,VGCloseEvidence &proof)
    proof.core.origin=77; proof.core.other_ms=900; proof.core.pending_tag=1000;
    proof.core.pending_member=42; proof.core.pending_cause=VG_STRUCTURAL_OTHER;
    proof.pending_response_deal=301;
+  }
+
+// Explicit broker-history fake: no account access, order submission or files.
+class CVGFixtureCloseHistory : public CVGCloseHistory
+  {
+public:
+   VGCloseHistoryDeal deal;
+   VGCloseHistoryOrder order;
+   ulong response_id,order_id,tagged_id;
+   bool deal_available,order_available;
+   void Init()
+     {
+      ZeroMemory(deal); ZeroMemory(order);
+      response_id=301; order_id=201; tagged_id=0;
+      deal_available=true; order_available=true;
+      deal.member=42; deal.order=201; deal.magic=12345; deal.symbol="FIXTURE";
+      deal.entry=DEAL_ENTRY_OUT; deal.type=DEAL_TYPE_SELL;
+      deal.reason=DEAL_REASON_EXPERT; deal.time_ms=1001; deal.volume=0.01;
+      order.member=42; order.magic=12345; order.symbol="FIXTURE"; order.identity_known=true;
+      order.type=ORDER_TYPE_SELL; order.reason=ORDER_REASON_EXPERT;
+      order.time_ms=1000; order.state=ORDER_STATE_FILLED; order.initial=0.02; order.remaining=0.01;
+     }
+   virtual bool ReadDeal(const ulong id,VGCloseHistoryDeal &out)
+     { out=deal; return deal_available && id==response_id; }
+   virtual bool ReadOrder(const ulong id,VGCloseHistoryOrder &out)
+     { out=order; return order_available && id==order_id; }
+   virtual ulong TaggedOrder(const VGBasketRecord &record,const string symbol,const ulong magic,const datetime now)
+     { return tagged_id; }
+  };
+
+void CloseResponseReconciliationScenarios()
+  {
+   VGBasketRecord record; VGCloseEvidence proof; CloseReceiptFixture(record,proof);
+   record.close_order=0; record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   CVGFixtureCloseHistory history; history.Init();
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==201 &&
+         proof.receipts[0].response_deal==301 && proof.receipts[0].cause==VG_STRUCTURAL_OTHER,
+         "Timeout partial close resolves from exact owned response deal order without a broker tag");
+   // Returned IDs are authoritative: a plausible historical tag cannot rescue
+   // missing, foreign, wrong-side or pre-intent response evidence.
+   for(int invalid=0;invalid<7;invalid++)
+     {
+      CloseReceiptFixture(record,proof); record.close_order=0; record.close_retcode=TRADE_RETCODE_TIMEOUT;
+      history.Init(); history.tagged_id=201;
+      if(invalid==0) history.deal_available=false;
+      if(invalid==1) history.deal.member=43;
+      if(invalid==2) history.deal.magic=999;
+      if(invalid==3) history.deal.symbol="FOREIGN";
+      if(invalid==4) history.deal.type=DEAL_TYPE_BUY;
+      if(invalid==5) history.deal.time_ms=999;
+      if(invalid==6) history.deal.order=0;
+      VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history);
+      Check(record.close_ticket==101 && record.close_order==0 && proof.receipt_count==0 && proof.pending_response_deal==301,
+            "Unverified exact response stays pending despite a matching historical tag: "+IntegerToString(invalid));
+     }
+   for(int invalid=0;invalid<7;invalid++)
+     {
+      CloseReceiptFixture(record,proof); record.close_order=0; record.close_retcode=TRADE_RETCODE_TIMEOUT;
+      history.Init();
+      if(invalid==0) history.order_available=false;
+      if(invalid==1) history.order.member=43;
+      if(invalid==2) history.order.magic=999;
+      if(invalid==3) history.order.symbol="FOREIGN";
+      if(invalid==4) history.order.type=ORDER_TYPE_BUY;
+      if(invalid==5) history.order.time_ms=999;
+      if(invalid==6) history.order.state=ORDER_STATE_PARTIAL;
+      VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history);
+      Check(record.close_ticket==101 && proof.receipt_count==0 && proof.pending_response_deal==301,
+            "Exact response requires owned terminal order evidence for a partial timeout: "+IntegerToString(invalid));
+     }
+   CloseReceiptFixture(record,proof); record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init(); history.deal.order=202;
+   VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history);
+   Check(record.close_ticket==101 && proof.receipt_count==0 && proof.receipt_overflow,
+         "Conflicting exact response order and deal retain the unproven request");
+   CloseReceiptFixture(record,proof); record.close_order=0; proof.pending_response_deal=0;
+   record.close_retcode=TRADE_RETCODE_TIMEOUT; history.Init(); history.tagged_id=201;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==201,
+         "Unique owned tag recovers a partial timeout only with both response IDs absent");
+   CloseReceiptFixture(record,proof); record.close_order=0; record.close_retcode=TRADE_RETCODE_DONE_PARTIAL;
+   history.Init(); history.deal.order=0;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].response_deal==301,
+         "Confirmed partial response retains the existing direct deal without order resolution path");
+   CloseReceiptFixture(record,proof); record.close_order=0; record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init(); history.deal.order=0;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.0,true,history) && record.close_ticket==0,
+         "Confirmed flat exit retains the existing complete close resolution path");
+   CloseReceiptFixture(record,proof); record.close_order=0; record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init(); history.order_available=false;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.0,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==0 && proof.receipts[0].response_deal==301,
+         "Confirmed flat close keeps exact deal proof when its derived order is unavailable");
+   CloseReceiptFixture(record,proof); record.close_order=0; record.close_retcode=TRADE_RETCODE_DONE_PARTIAL;
+   history.Init(); history.order_available=false;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==0 && proof.receipts[0].response_deal==301,
+         "Confirmed partial close keeps exact deal proof when its derived order is unavailable");
+   CloseReceiptFixture(record,proof); proof.pending_response_deal=0; record.close_retcode=TRADE_RETCODE_TIMEOUT;
+   history.Init();
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) &&
+         record.close_ticket==0 && proof.receipt_count==1 && proof.receipts[0].order==201,
+         "Exact owned response order resolves without response deal or broker comment");
+   CloseReceiptFixture(record,proof); record.close_retcode=TRADE_RETCODE_TIMEOUT; history.Init();
+   record.planning_policy=LEGACY_PLAN; proof.core.pending_cause=VG_STRUCTURAL_UNKNOWN; proof.pending_response_deal=0;
+   history.order.identity_known=false;
+   Check(VGReconcileCloseRequest(record,proof,"FIXTURE",12345,2,0.01,true,history) && record.close_ticket==0,
+         "Legacy terminal close resolution does not acquire new provenance requirements");
   }
 
 // Write the historical schema-9 layout, not the current writer's new layout.
@@ -1593,8 +1776,10 @@ int VGRunFoundationTests()
    ExtendedGeometryScenarios();
    StructuralMemoryScenarios();
    StructuralStoreScenarios();
+   InterruptedLegacyStoreScenarios();
    StructuralClosureScenarios();
    CloseReceiptScenarios();
+   CloseResponseReconciliationScenarios();
    OperationalStateScenarios();
    AdaptiveAdditionGateScenarios();
    ExtendedPlanningScenarios();

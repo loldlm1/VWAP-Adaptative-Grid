@@ -8,6 +8,7 @@
 #include "ExtendedPlanning.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
+#include "CloseReconciliation.mqh"
 #include "OperationalState.mqh"
 
 struct VGProfileView
@@ -210,51 +211,20 @@ private:
          return true;
         }
       // An unsealed temporary file may contain an interrupted intent.
-      if(FileIsExist(m_path+".tmp",FILE_COMMON)) return false;
+      if(FileIsExist(m_path+".tmp",FILE_COMMON))
+        {
+         bool basket_valid=false;
+         VGLoadMemoryState(m_path,FILE_COMMON,m_memory_scope,m_memory_generation,m_record,m_memory,m_close_proof,basket_valid);
+         return false;
+        }
       if(!FileIsExist(m_path,FILE_COMMON))
         {
          if(OwnOrders()) return false;
          for(int i=PositionsTotal()-1;i>=0;i--) if(PositionGetTicket(i)!=0 && OwnPosition()) return false;
          return Save();
         }
-      const int handle=FileOpen(m_path,FILE_BIN|FILE_READ|FILE_COMMON);
-      if(handle==INVALID_HANDLE) return false;
       VGBasketRecord stored;
-      ZeroMemory(stored);
-      const ulong size=FileSize(handle);
-      bool valid=false;
-      if(size==sizeof(stored))
-         valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
-      else if(size==sizeof(VGBasketRecordV7))
-        {
-         VGBasketRecordV7 old7;
-         ZeroMemory(old7);
-         if(FileReadStruct(handle,old7)==sizeof(old7))
-           { valid=VGMigrateBasketV7(old7,stored); }
-        }
-      else if(size==sizeof(VGBasketRecordV6))
-        {
-         VGBasketRecordV6 old6;
-         ZeroMemory(old6);
-         if(FileReadStruct(handle,old6)==sizeof(old6))
-           { valid=VGMigrateBasketV6(old6,stored); }
-        }
-      else if(size==sizeof(VGBasketRecordV5))
-        {
-         VGBasketRecordV5 old5;
-         ZeroMemory(old5);
-         if(FileReadStruct(handle,old5)==sizeof(old5))
-           { valid=VGMigrateBasketV5(old5,stored); }
-        }
-      else
-        {
-         VGBasketRecordV4 old;
-         ZeroMemory(old);
-         if(size==sizeof(old) && FileReadStruct(handle,old)==sizeof(old))
-           { valid=VGMigrateBasketV4(old,stored); }
-        }
-      FileClose(handle);
-      if(!valid) return false;
+      if(!VGReadLegacyBasketState(m_path,FILE_COMMON,stored)) return false;
       m_record=stored;
       if(m_record.identity>0) m_memory.last_identity=m_record.identity;
       if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=10;migrated=1;phase="+EnumToString(m_record.phase));
@@ -1841,52 +1811,9 @@ private:
       bool has_exit;
       if(!VGPositionLedger(m_record.close_identifier,net,remaining,has_exit) ||
          MathAbs(remaining-m_record.volumes[k])>1e-8) return;
-      if(m_record.close_order==0 && m_record.close_time>0 && m_record.close_tag>0 &&
-         HistorySelect(m_record.close_time,tick.time))
-        {
-         ulong match=0;
-         bool ambiguous=false;
-         const string tag=StringFormat("VGC%I64d",m_record.close_tag);
-         for(int i=0;i<HistoryOrdersTotal();i++)
-           {
-            const ulong order=HistoryOrderGetTicket(i);
-            if(order==0 || HistoryOrderGetString(order,ORDER_SYMBOL)!=m_symbol ||
-               (ulong)HistoryOrderGetInteger(order,ORDER_MAGIC)!=m_config.magic ||
-               (ulong)HistoryOrderGetInteger(order,ORDER_POSITION_ID)!=m_record.close_identifier ||
-               HistoryOrderGetString(order,ORDER_COMMENT)!=tag) continue;
-            if(m_record.planning_policy==ADAPTIVE_17)
-              {
-               long actual_tag,type;
-               if(!VGOwnCloseOrder(order,m_record.close_identifier,m_symbol,m_config.magic,actual_tag) ||
-                  actual_tag!=m_record.close_tag || !HistoryOrderGetInteger(order,ORDER_TYPE,type) ||
-                  type!=(m_record.plan.direction==VG_BUY ? ORDER_TYPE_SELL : ORDER_TYPE_BUY))
-                 { ambiguous=true; break; }
-              }
-            if(match!=0 && match!=order) { ambiguous=true; break; }
-            match=order;
-           }
-         if(!ambiguous && match!=0) { m_record.close_order=match; changed=true; }
-        }
-      const bool order_known=m_record.close_order!=0;
-      const bool terminal=order_known && TerminalOrder(m_record.close_order);
-      double executed=0.0;
-      if(terminal)
-         executed=HistoryOrderGetDouble(m_record.close_order,ORDER_VOLUME_INITIAL)-
-                  HistoryOrderGetDouble(m_record.close_order,ORDER_VOLUME_CURRENT);
-      const bool resolved=VGCloseResolved(order_known,terminal,m_record.close_volume,
-                                         remaining,executed,has_exit,m_record.close_retcode);
-      if(!resolved) return;
-      // Preserve exact request/response provenance for both kinds of close
-      // before releasing the pending slot. Reconcile() commits these together.
-      if(m_record.planning_policy==ADAPTIVE_17 && m_close_proof.core.pending_cause!=VG_STRUCTURAL_UNKNOWN &&
-         m_close_proof.pending_response_deal!=0)
-        {
-         const ulong response_order=VGResponseCloseOrder(m_close_proof.pending_response_deal,m_record.close_identifier,
-                  m_symbol,m_record.close_tag,m_record.plan.direction);
-         if(m_record.close_order==0) m_record.close_order=response_order;
-         else if(response_order!=0 && response_order!=m_record.close_order) m_close_proof.receipt_overflow=true;
-        }
-      if(VGFinishCloseReconciliation(m_record,m_close_proof,remaining,resolved)) changed=true;
+      CVGCloseHistory history;
+      if(VGReconcileCloseRequest(m_record,m_close_proof,m_symbol,m_config.magic,tick.time,
+                                  remaining,has_exit,history)) changed=true;
      }
 
    void ClearCloseProofSlot()
