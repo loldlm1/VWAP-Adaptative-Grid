@@ -2112,8 +2112,7 @@ public:
    // Observe actual quote ticks independently of entry direction and regime.
    bool ObserveStructuralMemory(const MqlTick &tick)
      {
-      if(!m_io_ok || tick.time_msc<=m_last_memory_ms || !VGValidQuote(tick.bid,tick.ask) || tick.bid<=0 || tick.ask<=0) return false;
-      m_last_memory_ms=tick.time_msc;
+      if(!m_io_ok || !VGObserveStructuralQuote(tick,m_last_memory_ms)) return false;
       if(m_memory.count==0) return false;
       bool recovery=false;
       for(int i=0;i<m_memory.count;i++) if(VGCorridorRecovered(m_memory.records[i],tick.bid,tick.ask,tick.time_msc)) { recovery=true; break; }

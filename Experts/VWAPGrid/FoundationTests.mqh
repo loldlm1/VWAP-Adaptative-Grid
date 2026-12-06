@@ -1145,6 +1145,47 @@ void StructuralMemoryScenarios()
          "Capacity never evicts an active record");
   }
 
+void StructuralQuoteObservationScenarios()
+  {
+   // AC22: callback order can contain distinct executable quotes in one millisecond.
+   for(int side=0;side<2;side++)
+     {
+      const VG_DIRECTION direction=side==0 ? VG_BUY : VG_SELL;
+      const string label=side==0 ? "BUY" : "SELL";
+      VGStructuralMemory memory; ZeroMemory(memory);
+      VGStructuralCorridor corridor; ZeroMemory(corridor);
+      corridor.origin=1; corridor.closed_ms=1000; corridor.direction=direction; corridor.cause=VG_STRUCTURAL_SL;
+      corridor.entry=100; corridor.invalidation=side==0 ? 90 : 110; corridor.rearm=side==0 ? 110 : 90;
+      VGMemoryAdd(memory,corridor);
+      long last_observed_ms=0;
+      MqlTick tick; ZeroMemory(tick);
+      tick.bid=side==0 ? 110 : 89; tick.ask=side==0 ? 111 : 90;
+      Check(!VGObserveStructuralQuote(tick,last_observed_ms) && last_observed_ms==0,
+            label+" missing quote timestamp is not an observed recovery");
+      tick.time_msc=1000;
+      Check(VGObserveStructuralQuote(tick,last_observed_ms) &&
+            VGMemoryRearm(memory,tick.bid,tick.ask,tick.time_msc)==0 && memory.count==1,
+            label+" observed closure-time quote cannot rearm");
+      tick.time_msc=2000; tick.bid=111; tick.ask=110;
+      Check(!VGObserveStructuralQuote(tick,last_observed_ms) && last_observed_ms==1000 && memory.count==1,
+            label+" invalid quote cannot advance observation or release corridor");
+      tick.bid=side==0 ? 109 : 90; tick.ask=side==0 ? 110 : 91;
+      Check(VGObserveStructuralQuote(tick,last_observed_ms) &&
+            VGMemoryRearm(memory,tick.bid,tick.ask,tick.time_msc)==0 && memory.count==1,
+            label+" later entry-side-only touch leaves corridor blocked");
+      tick.time_msc=1999; tick.bid=side==0 ? 110 : 89; tick.ask=side==0 ? 111 : 90;
+      Check(!VGObserveStructuralQuote(tick,last_observed_ms) && last_observed_ms==2000 && memory.count==1,
+            label+" older executable recovery quote is rejected");
+      tick.time_msc=2000;
+      const bool released=VGObserveStructuralQuote(tick,last_observed_ms) &&
+                          VGMemoryRearm(memory,tick.bid,tick.ask,tick.time_msc)==1;
+      Check(released && memory.count==0,label+" distinct same-millisecond quote rearms at executable equality");
+      const int repeated=VGObserveStructuralQuote(tick,last_observed_ms) ?
+                         VGMemoryRearm(memory,tick.bid,tick.ask,tick.time_msc) : 0;
+      Check(repeated==0,label+" identical same-millisecond repeat cannot release an origin twice");
+     }
+  }
+
 void StructuralStoreScenarios()
   {
    const string path=StringFormat("VG_A03_test_%I64d_%I64u.bin",ChartID(),GetTickCount64());
@@ -1960,6 +2001,7 @@ int VGRunFoundationTests()
    DashboardLayoutScenarios();
    ExtendedGeometryScenarios();
    StructuralMemoryScenarios();
+   StructuralQuoteObservationScenarios();
    StructuralStoreScenarios();
    InterruptedLegacyStoreScenarios();
    StructuralClosureScenarios();

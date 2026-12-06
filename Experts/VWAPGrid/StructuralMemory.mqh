@@ -85,6 +85,15 @@ bool VGCorridorRecovered(const VGStructuralCorridor &c,const double bid,const do
           (c.direction==VG_BUY ? bid>=c.rearm : ask<=c.rearm);
   }
 
+// Same-millisecond quotes retain callback delivery order; rearm itself is idempotent.
+bool VGObserveStructuralQuote(const MqlTick &tick,long &last_observed_ms)
+  {
+   if(tick.time_msc<=0 || tick.time_msc<last_observed_ms ||
+      !VGValidQuote(tick.bid,tick.ask) || tick.bid<=0 || tick.ask<=0) return false;
+   last_observed_ms=tick.time_msc;
+   return true;
+  }
+
 int VGMemoryRearm(VGStructuralMemory &m,const double bid,const double ask,const long observed_ms)
   {
    if(m.count<0 || m.count>VG_MEMORY_CAPACITY) return 0;
