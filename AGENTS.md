@@ -20,6 +20,7 @@ Single-context layout: root GLOSSARY.md and docs/adr/. See [docs/agents/domain.m
 
 ## Engineering workflow
 
+- Owner approved chat-sequential for this application on 2026-12-04 (Story #46). One Chat coordinator, one integration branch/PR, sequential tickets, approved GPT-6.2 High recommendation, connector-first. Apply the Project Engineering Playbook's sequential contract; no native worker or independent-review simulation. Preserve the local mandatory independent review requirement, explicit RED/GREEN, and exact-SHA QA gates. Native MT5 evidence is supplied by the owner; compatible checks may be batched without unlocking dependents on missing required evidence.
 - Use the selected Matt workflow and read its pinned skill instructions before applying them. In chat, apply the instructions directly when native invocation is unavailable and disclose that distinction. This repository's design discussion does not approve implementation.
 - Use grill-with-docs for material unresolved design choices, to-spec for an approved specification, to-tickets for a reviewed ticket/dependency/model-effort preview, and explicitly selected implement-spec for one integration PR. No automatic invocation of user-only stages.
 - Follow the active global worker model/effort choices, fresh contexts, role grants, concurrency ceilings, one writer per worktree, root-owned integration, independent final Standards/Spec review, QA amendments and separate merge authorization.

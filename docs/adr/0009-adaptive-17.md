@@ -1,0 +1,13 @@
+# ADR 0009 — ADAPTIVE_17 and standalone research
+
+Status: owner-approved requirements in Story #46, implementation and native evidence pending.
+
+Retain the modular EA, one cumulative runner, and one authoritative instance. Extend Camarilla to 17 semantic slots; select at most eight real entry levels by complete risk-feasible Pareto search. Freeze geometry and basket budget, reserve before sending, and distinguish temporary pause from sticky recovery-only. Use nearest positive-net real recovery references and monotonic protection. Keep historical serialized layouts, explicit preset migration and legacy policies. Schema 8 / CSV schema 5 preserve provenance and uncertainty. Original cost design (superseded by #59 below): symmetric larger observed per-side charge and scoped tester-only evidence for cold-start valuation. See [contract](../adaptive-17.md). Supersede historical economic comparator matrices only for this Story; no old-engine mandatory reruns, no qualification by implementation alone.
+
+## #58 — Public configuration contraction
+
+Owner requested a grouped, simplified interface before the short smoke runs. Only INTRADAY/SCALPER timeframe presets and fourteen relevant inputs remain public. Removed legacy-only controls resolve to internal defaults for new baskets; ADAPTIVE_17 uses ADAPTIVE and the selectable legacy planners use STRUCTURAL. Shared compatible controls remain available. Historical serialized layouts and existing basket policy/protection are retained. The migration CLI explicitly reports normalization rather than promising equivalence for arbitrary old custom presets. See [current input contract](../adaptive-17.md#defaults-and-compatibility). No change to the Story version or economic protocol.
+
+## #59 — Adaptive cost learning and bounded bootstrap
+
+Owner approved changing the mandatory history gate after the no-exposure INTRADAY smoke. Distinguish an empty successful history scan from invalid data. Independent observed entry/exit rates, explicitly provisional zero or one-sided estimate, optional scoped schedule floors, minimum-volume real-signal singleton until both sides are observed. No expansion of frozen plans, no addition in provisional/unavailable quality, no new protection advancement with provisional cost. Existing paid ledger plus outstanding exit estimate; hypothetical legs pay entry and exit. Retain all other entry gates, hard exits, legacy valid-data behavior, state layouts, public inputs and the same Story/PR/version. Maximum recent per-side observation is a conservative implementation choice, not guaranteed cost. Native QA and independent review remain mandatory. See [current cost contract](../adaptive-17.md#cost-evidence-and-cold-start-tester).
