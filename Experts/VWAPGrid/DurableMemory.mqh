@@ -192,6 +192,42 @@ bool VGReadMemorySeal(const string path,const int flags,const ulong scope,VGMemo
    return ok && (seal.schema==9 || seal.schema==10) && seal.scope==scope && seal.generation>0 && seal.length>0 && seal.length<=1048576;
   }
 
+// Decode only a complete, validated historical basket; never alter its files.
+bool VGReadLegacyBasketState(const string path,const int flags,VGBasketRecord &record)
+  {
+   const int handle=FileOpen(path,FILE_BIN|FILE_READ|flags);
+   if(handle==INVALID_HANDLE) return false;
+   VGBasketRecord stored; ZeroMemory(stored);
+   const ulong size=FileSize(handle);
+   bool valid=false;
+   if(size==sizeof(stored))
+      valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
+   else if(size==sizeof(VGBasketRecordV7))
+     {
+      VGBasketRecordV7 old7; ZeroMemory(old7);
+      if(FileReadStruct(handle,old7)==sizeof(old7)) valid=VGMigrateBasketV7(old7,stored);
+     }
+   else if(size==sizeof(VGBasketRecordV6))
+     {
+      VGBasketRecordV6 old6; ZeroMemory(old6);
+      if(FileReadStruct(handle,old6)==sizeof(old6)) valid=VGMigrateBasketV6(old6,stored);
+     }
+   else if(size==sizeof(VGBasketRecordV5))
+     {
+      VGBasketRecordV5 old5; ZeroMemory(old5);
+      if(FileReadStruct(handle,old5)==sizeof(old5)) valid=VGMigrateBasketV5(old5,stored);
+     }
+   else
+     {
+      VGBasketRecordV4 old4; ZeroMemory(old4);
+      if(size==sizeof(old4) && FileReadStruct(handle,old4)==sizeof(old4)) valid=VGMigrateBasketV4(old4,stored);
+     }
+   FileClose(handle);
+   if(!valid) return false;
+   record=stored;
+   return true;
+  }
+
 bool VGReadMemoryEnvelope(const string path,const int flags,const VGMemorySeal &seal,
                           VGBasketRecord &record,VGStructuralMemory &memory,VGCloseEvidence &proof,bool &basket_valid)
   {
@@ -245,6 +281,13 @@ bool VGLoadMemoryState(const string path,const int flags,const ulong scope,long 
       if(!VGReadMemoryEnvelope(pending_file ? tmp : path,flags,next,record,memory,proof,basket_valid)) return false;
       if(pending_file && !FileMove(tmp,flags,path,flags|FILE_REWRITE)) return false;
       if(!FileMove(prepared,flags,seal_path,flags|FILE_REWRITE)) return false;
+     }
+   if(!FileIsExist(seal_path,flags) && FileIsExist(tmp,flags))
+     {
+      // An unsealed migration cannot authorize admission or a write. The intact
+      // historical primary may still prove members, intents and protective stops.
+      basket_valid=VGReadLegacyBasketState(path,flags,record);
+      return false;
      }
    VGMemorySeal seal;
    if(!VGReadMemorySeal(seal_path,flags,scope,seal)) return false;

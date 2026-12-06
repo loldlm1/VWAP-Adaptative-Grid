@@ -211,51 +211,20 @@ private:
          return true;
         }
       // An unsealed temporary file may contain an interrupted intent.
-      if(FileIsExist(m_path+".tmp",FILE_COMMON)) return false;
+      if(FileIsExist(m_path+".tmp",FILE_COMMON))
+        {
+         bool basket_valid=false;
+         VGLoadMemoryState(m_path,FILE_COMMON,m_memory_scope,m_memory_generation,m_record,m_memory,m_close_proof,basket_valid);
+         return false;
+        }
       if(!FileIsExist(m_path,FILE_COMMON))
         {
          if(OwnOrders()) return false;
          for(int i=PositionsTotal()-1;i>=0;i--) if(PositionGetTicket(i)!=0 && OwnPosition()) return false;
          return Save();
         }
-      const int handle=FileOpen(m_path,FILE_BIN|FILE_READ|FILE_COMMON);
-      if(handle==INVALID_HANDLE) return false;
       VGBasketRecord stored;
-      ZeroMemory(stored);
-      const ulong size=FileSize(handle);
-      bool valid=false;
-      if(size==sizeof(stored))
-         valid=FileReadStruct(handle,stored)==sizeof(stored) && VGValidateBasketRecord(stored);
-      else if(size==sizeof(VGBasketRecordV7))
-        {
-         VGBasketRecordV7 old7;
-         ZeroMemory(old7);
-         if(FileReadStruct(handle,old7)==sizeof(old7))
-           { valid=VGMigrateBasketV7(old7,stored); }
-        }
-      else if(size==sizeof(VGBasketRecordV6))
-        {
-         VGBasketRecordV6 old6;
-         ZeroMemory(old6);
-         if(FileReadStruct(handle,old6)==sizeof(old6))
-           { valid=VGMigrateBasketV6(old6,stored); }
-        }
-      else if(size==sizeof(VGBasketRecordV5))
-        {
-         VGBasketRecordV5 old5;
-         ZeroMemory(old5);
-         if(FileReadStruct(handle,old5)==sizeof(old5))
-           { valid=VGMigrateBasketV5(old5,stored); }
-        }
-      else
-        {
-         VGBasketRecordV4 old;
-         ZeroMemory(old);
-         if(size==sizeof(old) && FileReadStruct(handle,old)==sizeof(old))
-           { valid=VGMigrateBasketV4(old,stored); }
-        }
-      FileClose(handle);
-      if(!valid) return false;
+      if(!VGReadLegacyBasketState(m_path,FILE_COMMON,stored)) return false;
       m_record=stored;
       if(m_record.identity>0) m_memory.last_identity=m_record.identity;
       if(vg_research.Enabled()) vg_research.Event("STATE_RESTORED",m_record.identity,0,"schema=10;migrated=1;phase="+EnumToString(m_record.phase));
