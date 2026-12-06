@@ -2,6 +2,14 @@
 #define VWAP_GRID_EXIT_POLICY_MQH
 #include "BasketState.mqh"
 
+struct VGProfitBasis
+  {
+   long mode;
+   double contract_size;
+   double tick_size,volume_min,volume_max,volume_step;
+   string account_currency,profit_currency;
+  };
+
 // Read-only projection boundary. Production and Shadow use the same native
 // monetary valuation; deterministic test vectors can supply a known curve.
 class CVGExitProjection
@@ -16,6 +24,22 @@ public:
    double ledger,cost;
    int count;
    VGExposure legs[VG_MAX_MEMBERS];
+
+   virtual bool ProfitBasis(VGProfitBasis &basis)
+     {
+      ZeroMemory(basis);
+      // Keep optimization conservative, including its optional profit-in-pips
+      // valuation. No alternate monetary formula replaces OrderCalcProfit.
+      if(MQLInfoInteger(MQL_OPTIMIZATION)) return false;
+      basis.account_currency=AccountInfoString(ACCOUNT_CURRENCY);
+      return SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE,basis.mode) &&
+             SymbolInfoDouble(symbol,SYMBOL_TRADE_CONTRACT_SIZE,basis.contract_size) &&
+             SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE,basis.tick_size) &&
+             SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN,basis.volume_min) &&
+             SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX,basis.volume_max) &&
+             SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP,basis.volume_step) &&
+             SymbolInfoString(symbol,SYMBOL_CURRENCY_PROFIT,basis.profit_currency);
+     }
 
    virtual bool Net(const double price,double &net)
      {
@@ -299,10 +323,57 @@ private:
    int m_deepest;
    double m_ledger,m_cost,m_price;
    VG_TARGET_STATUS m_status;
+   bool m_reusable;
+   VGProfitBasis m_basis;
+   VGPlan m_plan;
+   string m_symbol;
+   VG_DIRECTION m_direction;
+   VG_COST_QUALITY m_quality;
+   int m_count;
+   VGExposure m_legs[VG_MAX_MEMBERS];
+
+   bool StableBasis(const VGProfitBasis &b)
+     {
+      // These documented calculation modes depend only on entry/exit prices,
+      // volume and contract size in profit currency. Exact currency equality
+      // removes the otherwise floating account-currency conversion.
+      // https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants#enum_symbol_calc_mode
+      return (b.mode==SYMBOL_CALC_MODE_FOREX || b.mode==SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE ||
+              b.mode==SYMBOL_CALC_MODE_CFD || b.mode==SYMBOL_CALC_MODE_CFDLEVERAGE) &&
+             b.account_currency!="" && b.account_currency==b.profit_currency &&
+             VGValidNumber(b.contract_size) && b.contract_size>0.0 &&
+             VGValidNumber(b.tick_size) && b.tick_size>0.0 &&
+             VGValidNumber(b.volume_min) && b.volume_min>0.0 &&
+             VGValidNumber(b.volume_max) && b.volume_max>=b.volume_min &&
+             VGValidNumber(b.volume_step) && b.volume_step>0.0;
+     }
+
+   bool SameInputs(CVGExitProjection &p,const VGProfitBasis &b,const VGPlan &plan,
+                   const int deepest,const VG_COST_QUALITY quality,const long identity)
+     {
+      if(!m_reusable || m_identity!=identity || m_deepest!=deepest || m_quality!=quality ||
+         m_symbol!=p.symbol || m_direction!=p.direction || m_ledger!=p.ledger || m_cost!=p.cost ||
+         m_count!=p.count || m_basis.mode!=b.mode || m_basis.contract_size!=b.contract_size ||
+         m_basis.tick_size!=b.tick_size || m_basis.volume_min!=b.volume_min ||
+         m_basis.volume_max!=b.volume_max || m_basis.volume_step!=b.volume_step ||
+         m_basis.account_currency!=b.account_currency || m_basis.profit_currency!=b.profit_currency ||
+         m_plan.direction!=plan.direction || m_plan.start!=plan.start || m_plan.depth!=plan.depth ||
+         m_plan.selected_mask!=plan.selected_mask || m_plan.invalidation_index!=plan.invalidation_index ||
+         m_plan.ladder.count!=plan.ladder.count || m_plan.ladder.period!=plan.ladder.period ||
+         m_plan.ladder.source!=plan.ladder.source) return false;
+      for(int i=0;i<plan.ladder.count;i++)
+         if(m_plan.ladder.prices[i]!=plan.ladder.prices[i]) return false;
+      for(int i=0;i<p.count;i++)
+         if(m_legs[i].ticket!=p.legs[i].ticket || m_legs[i].identifier!=p.legs[i].identifier ||
+            m_legs[i].volume!=p.legs[i].volume || m_legs[i].price!=p.legs[i].price ||
+            m_legs[i].swap!=p.legs[i].swap) return false;
+      // Floating profit and broker stops are not inputs to reference Net().
+      return true;
+     }
 
 public:
    void Reset()
-     { m_identity=0; m_status=VG_TARGET_UNAVAILABLE; m_price=EMPTY_VALUE; }
+     { m_identity=0; m_status=VG_TARGET_UNAVAILABLE; m_price=EMPTY_VALUE; m_reusable=false; }
 
    VG_TARGET_STATUS Status() { return m_status; }
    double Price() { return m_price; }
@@ -317,11 +388,21 @@ public:
                 const VG_COST_QUALITY quality,const long identity)
      {
       if(quality==VG_COST_UNAVAILABLE) { Reset(); return; }
-      // Native account-currency profit can change with market conditions even
-      // when exposure and costs are unchanged. Revalue the frozen references.
+      VGProfitBasis basis;
+      const bool stable=projection.count>=1 && projection.count<=VG_MAX_MEMBERS &&
+                        projection.symbol!="" && projection.ProfitBasis(basis) && StableBasis(basis);
+      if(stable && SameInputs(projection,basis,plan,deepest,quality,identity)) return;
+      m_reusable=false;
       m_identity=identity; m_deepest=deepest;
       m_ledger=projection.ledger; m_cost=projection.cost;
       m_status=VGExitTarget17(projection,plan,deepest,m_price);
+      // Never retain a failed projection. Unsupported or converted valuations
+      // use the exact current native calculation on every refresh.
+      if(!stable || m_status==VG_TARGET_UNAVAILABLE) return;
+      m_basis=basis; m_plan=plan; m_symbol=projection.symbol; m_direction=projection.direction;
+      m_quality=quality; m_count=projection.count;
+      for(int i=0;i<m_count;i++) m_legs[i]=projection.legs[i];
+      m_reusable=true;
      }
   };
 
