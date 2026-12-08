@@ -11,6 +11,7 @@
 #include "Profiles.mqh"
 #include "ExtendedGeometry.mqh"
 #include "ExtendedPlanning.mqh"
+#include "OpportunityResearch.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
 #include "CloseReconciliation.mqh"
@@ -1046,6 +1047,48 @@ void ProfileResolutionScenarios()
    Check(!VGResolvePublicConfig((VG_TIMEFRAME_PROFILE)2,ADAPTIVE_17,config) &&
          !VGResolvePublicConfig(INTRADAY,(VG_PLANNING_POLICY)4,config),
          "Invalid public profile or policy rejected without fallback");
+  }
+
+void OpportunityContextScenarios()
+  {
+   const datetime now=D'2026.01.05 10:30:00';
+   VGConfig config; ZeroMemory(config); config.profile=INTRADAY;
+   config.macro_tf=PERIOD_D1; config.pivot_tf=PERIOD_H4; config.micro_tf=PERIOD_M15;
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=3; ladder.classified=true;
+   ladder.period=VGAnchor(now,config.pivot_tf); ladder.source=ladder.period-14400;
+   for(int i=0;i<3;i++) { ladder.prices[i]=90.0+10.0*i; ladder.buy_zone[i]=VG_DEEP; }
+   VGVWAPSnapshot macro,micro; ZeroMemory(macro); ZeroMemory(micro);
+   macro.valid=true; macro.value=90.0; macro.anchor=VGAnchor(now,config.macro_tf); macro.observations=630;
+   micro.valid=true; micro.value=110.0; micro.sigma=5.0; micro.anchor=ladder.period; micro.observations=150;
+   CVGExtendedSignals signals; VGEntrySignal signal;
+   signals.Evaluate(100.0,101.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL && signal.previous_quote==EMPTY_VALUE,"Context baseline cannot supply a phantom opportunity");
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_BUY && signal.previous_quote==101.0 && signal.eligible_mask==7 && signal.blocked_mask==0,
+         "Context retains the actual pre-cross executable quote and masks");
+   MqlTick tick; ZeroMemory(tick); tick.time=now; tick.time_msc=(long)now*1000; tick.bid=99.0; tick.ask=100.0;
+   VGRegimeDecision regime; ZeroMemory(regime); regime.known=true; regime.observed_bar=now-900; regime.samples=20;
+   VGPlanningContext planning; ZeroMemory(planning); planning.costs_known=true; planning.ledger_known=true;
+   const string detail=VGROpportunityContext(1,config,tick,signal,macro,micro,now-60,regime,ladder,
+                                            planning,VG_COST_KNOWN,true,true,10.0,40.0);
+   Check(StringFind(detail,"opportunity=1;direction=1;quote=100.0000000000;pivot=100.0000000000;previous_quote=101.0000000000")>=0 &&
+         StringFind(detail,";pivot_sigma_distance=-2.0000000000;")>=0 &&
+         StringFind(detail,";entry_cost=0.0000000000;exit_cost=0.0000000000;")>=0,
+         "Context captures known zero costs and independently expected normalized distance");
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL && signal.previous_quote==EMPTY_VALUE,"Same-millisecond stationary quote cannot duplicate an opportunity");
+   signals.Evaluate(100.0,101.0,macro,ladder,false,signal);
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL && signal.previous_quote==EMPTY_VALUE,"Gate reopening only establishes a baseline");
+   signals.Evaluate(100.0,101.0,macro,ladder,true,signal);
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   planning.costs_known=false; regime.known=false;
+   const string unknown=VGROpportunityContext(2,config,tick,signal,macro,micro,now-60,regime,ladder,
+                                              planning,VG_COST_UNAVAILABLE,false,false,EMPTY_VALUE,EMPTY_VALUE);
+   Check(StringFind(unknown,";ker=NA;expansion=NA;p80=NA;")>=0 &&
+         StringFind(unknown,";entry_cost=NA;exit_cost=NA;")>=0 &&
+         StringFind(unknown,";budget=NA;ceiling=NA;planning_ready=0")>=0,
+         "Unknown research inputs remain unknown rather than numeric zero");
   }
 
 void ExtendedGeometryScenarios()
@@ -2238,6 +2281,7 @@ int VGRunFoundationTests()
    ProfileResolutionScenarios();
    DashboardLayoutScenarios();
    ExtendedGeometryScenarios();
+   OpportunityContextScenarios();
    StructuralMemoryScenarios();
    StructuralQuoteObservationScenarios();
    StructuralClosureTimestampScenarios();

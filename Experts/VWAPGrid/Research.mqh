@@ -222,7 +222,7 @@ public:
       Event("RUN_CONFIG",0,0,"run_id="+stamp+";source_sha=NA;terminal_build="+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD))+
             ";profile="+EnumToString(c.profile)+";custom="+IntegerToString((int)c.custom_profile)+
             ";entry_cap="+IntegerToString(c.max_grid_entries)+";strategy_risk_percent="+VGRNum(c.account_risk_percent)+
-            ";tester_model=NA;tester_dates=NA;tick_history_id=NA;broker_cost_provenance=see_COST_MODEL_and_native_report");
+            ";tester_model=NA;tester_dates=NA;tick_history_id=NA;broker_cost_provenance=see_COST_MODEL_and_native_report;opportunity_context=1");
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 

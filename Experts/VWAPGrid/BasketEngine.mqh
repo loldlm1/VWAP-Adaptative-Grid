@@ -6,6 +6,7 @@
 #include "Planning.mqh"
 #include "MarketRegime.mqh"
 #include "ExtendedPlanning.mqh"
+#include "OpportunityResearch.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
 #include "CloseReconciliation.mqh"
@@ -2248,7 +2249,8 @@ public:
       return false;
      }
 
-   void Start(const MqlTick &tick,const VGEntrySignal &signal,const VGPivotLadder &ladder,const VGVWAPSnapshot &micro,const VGRegimeDecision &regime,const VGExtendedLadder &extended)
+   void Start(const MqlTick &tick,const VGEntrySignal &signal,const VGPivotLadder &ladder,const VGVWAPSnapshot &micro,const VGRegimeDecision &regime,const VGExtendedLadder &extended,
+              const VGVWAPSnapshot &macro,const datetime last_closed_m1)
      {
       if(vg_research.Enabled()) vg_research.Event("INITIAL_SIGNAL",0,1,
          "direction="+IntegerToString((int)signal.direction)+";pivot="+VGRNum(signal.pivot)+";quote="+VGRNum(signal.quote));
@@ -2299,11 +2301,15 @@ public:
         }
       if(adaptive17)
         {
-         double ceiling;
+         double ceiling=EMPTY_VALUE;
          equity=MathMin(observed_balance,observed_equity);
-         if(!ready || !extended.classified || !regime.known || regime.frozen || !context.costs_known ||
-            !VGAdaptiveBudget(observed_balance,observed_equity,m_config.grid_risk_percent,m_config.loss_cap,budget) ||
-            !StrategyCeiling(ceiling))
+         const bool planning_ready=ready && extended.classified && regime.known && !regime.frozen && context.costs_known &&
+            VGAdaptiveBudget(observed_balance,observed_equity,m_config.grid_risk_percent,m_config.loss_cap,budget) &&
+            StrategyCeiling(ceiling);
+         if(research) vg_research.Event("OPPORTUNITY_CONTEXT",0,1,
+            VGROpportunityContext(m_opportunity,m_config,tick,signal,macro,micro,last_closed_m1,regime,extended,
+                                  context,m_cost_quality,ready,planning_ready,budget,ceiling));
+         if(!planning_ready)
            { ResearchPlanningReject("ADAPTIVE17_READINESS_OR_COST_UNAVAILABLE"); Status("ENTRY BLOCKED: adaptive readiness/cost unavailable"); return; }
          CVGPlanningMarket market; market.symbol=m_symbol;
          VGPlanResult frontier[]; VGExtendedSearchReport search;

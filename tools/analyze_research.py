@@ -95,6 +95,56 @@ def corridor(fields):
     return origin, direction, entry, invalidation, rearm, closed_ms, cause
 
 
+def validate_opportunity_context(fields, previous, time_msc):
+    opportunity, direction, quote, pivot, decision_time = previous
+    index, eligible, blocked = (int(fields[k]) for k in ('initial_index','eligible_mask','blocked_mask'))
+    bid, ask, prior = (number(fields[k]) for k in ('bid','ask','previous_quote'))
+    if (int(fields['opportunity']) != opportunity or int(fields['direction']) != direction or
+        number(fields['quote']) != quote or number(fields['pivot']) != pivot or time_msc != decision_time or
+        not 0 < bid <= ask or not 0 <= index < 17 or not 0 < eligible < 1<<17 or
+        not 0 <= blocked < 1<<17 or not (eligible & ~blocked & (1<<index)) or
+        not (quote == ask and prior > pivot >= quote if direction == 1 else
+             direction == -1 and quote == bid and prior < pivot <= quote)):
+        raise ValueError('Invalid opportunity identity or crossing')
+    macro, micro, closed = (int(fields[k]) for k in ('macro_anchor','micro_anchor','m1_closed'))
+    if not 0 < macro <= closed or not 0 < micro <= closed or (closed+60)*1000 > time_msc:
+        raise ValueError('Noncausal M1 observation')
+    period, source = int(fields['pivot_period']), int(fields['pivot_source'])
+    if not 0 < source < period == micro or fields['profile'] not in ('INTRADAY','SCALPER'):
+        raise ValueError('Invalid causal pivot source or profile')
+    if min(int(fields['macro_observations']),int(fields['micro_observations'])) <= 0:
+        raise ValueError('Missing VWAP observations')
+    macro_value, micro_value, sigma = (number(fields[k]) for k in ('macro','micro','sigma'))
+    if sigma < 0 or not (macro_value < (bid+ask)/2 if direction == 1 else macro_value > (bid+ask)/2):
+        raise ValueError('Invalid opportunity market context')
+    for key in ('macro_sigma_distance','pivot_sigma_distance','bandwidth','spread','free_margin','account_volume'):
+        if fields[key] != 'NA':
+            number(fields[key])
+    known, ready, usable, bootstrap, planning_ready, frozen, ledger = (int(fields[k]) for k in
+        ('regime_known','ready','cost_usable','cost_bootstrap','planning_ready','frozen','ledger_known'))
+    if any(v not in (0,1) for v in (known,ready,usable,bootstrap,planning_ready,frozen,ledger)):
+        raise ValueError('Invalid opportunity flags')
+    bar, seconds = int(fields['regime_bar']), int(fields['regime_seconds'])
+    if known:
+        if bar <= 0 or seconds <= 0 or (bar+seconds)*1000 > time_msc:
+            raise ValueError('Noncausal regime observation')
+        if not 0 <= number(fields['ker']) <= Decimal('1.00000001'):
+            raise ValueError('Invalid adverse KER')
+        number(fields['expansion']); number(fields['p80'])
+    elif bar != 0 or any(fields[k] != 'NA' for k in ('ker','expansion','p80')):
+        raise ValueError('Unknown regime cannot supply observations')
+    quality = fields['cost_quality']
+    if usable:
+        if quality not in ('VG_COST_KNOWN','VG_COST_PROVISIONAL') or bootstrap != int(quality == 'VG_COST_PROVISIONAL'):
+            raise ValueError('Invalid opportunity cost quality')
+        if min(number(fields['entry_cost']),number(fields['exit_cost'])) < 0:
+            raise ValueError('Invalid opportunity costs')
+    elif any(fields[k] != 'NA' for k in ('entry_cost','exit_cost')):
+        raise ValueError('Unknown costs cannot supply rates')
+    if planning_ready and (not (known and ready and usable) or frozen or min(number(fields['budget']),number(fields['ceiling'])) <= 0):
+        raise ValueError('Invalid ready opportunity')
+
+
 
 def analyze(stream):
     reader = csv.DictReader(stream, strict=True)
@@ -120,6 +170,7 @@ def analyze(stream):
     schema, end, rows = None, False, 0
     search, snapshot = None, None
     incomplete_searches = 0
+    context_contract, pending_context, last_context_id, contexts = False, None, 0, 0
     def issue(message):
         if len(errors) < 100:
             errors.append(message)
@@ -161,11 +212,29 @@ def analyze(stream):
                     if len(active_corridors) != restore_count:
                         issue('Incomplete structural memory restore')
                     restore_count = None
+                if pending_context is not None and event != 'OPPORTUNITY_CONTEXT':
+                    issue('Missing opportunity context: ' + str(pending_context[0]))
+                    pending_context = None
                 counts[event] += 1
                 if event == 'RUN':
                     schema = fields.get('schema')
                     if rows != 1 or schema not in ('4', '5'):
                         issue('Invalid RUN provenance')
+                elif event == 'RUN_CONFIG' and fields.get('opportunity_context') == '1':
+                    context_contract = True
+                elif event == 'PLANNING_OPPORTUNITY' and context_contract and fields.get('policy') == 'ADAPTIVE_17':
+                    opportunity = int(fields['opportunity'])
+                    if opportunity <= last_context_id or basket != 0:
+                        raise ValueError('Duplicate or unordered opportunity')
+                    pending_context = (opportunity, int(fields['direction']), number(fields['quote']),
+                                       number(fields['pivot']), int(row['time_msc']))
+                    last_context_id = opportunity
+                elif event == 'OPPORTUNITY_CONTEXT':
+                    if not context_contract or pending_context is None or basket != 0 or schema != '5':
+                        raise ValueError('Orphan opportunity context')
+                    validate_opportunity_context(fields, pending_context, int(row['time_msc']))
+                    pending_context = None
+                    contexts += 1
                 elif event == 'RUN_END':
                     end = True
                     if fields.get('complete') != '1' or (schema == '5' and int(fields.get('rows', '-1')) != rows):
@@ -341,6 +410,8 @@ def analyze(stream):
         issue(f'CSV parse failure: {exc}')
     finish_search()
     finish_snapshot()
+    if pending_context is not None:
+        issue('Missing opportunity context: ' + str(pending_context[0]))
     if restore_count is not None and len(active_corridors) != restore_count:
         issue('Incomplete structural memory restore')
     memory['active'] = len(active_corridors)
@@ -358,7 +429,7 @@ def analyze(stream):
             'closure_attribution':{'details':dict(attribution_details), 'unresolved_events':attribution_unknown,
                                    'unresolved_baskets':sum(c == 'VG_STRUCTURAL_UNKNOWN' for c in attribution_latest.values())},
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
-            'events':dict(counts), 'incomplete_searches':incomplete_searches,
+            'events':dict(counts), 'incomplete_searches':incomplete_searches, 'opportunity_contexts':contexts,
             'equity_drawdown':None, 'economic_qualified':False}
 
 

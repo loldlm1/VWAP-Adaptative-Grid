@@ -190,7 +190,8 @@ public:
                  const VGExtendedLadder &ladder,const bool allowed,VGEntrySignal &out,const int blocked_mask=0)
      {
       out.direction=VG_NEUTRAL; out.pivot_index=-1; out.pivot=EMPTY_VALUE;
-      out.quote=EMPTY_VALUE; out.reason="ENTRY GATE CLOSED";
+      out.quote=EMPTY_VALUE; out.previous_quote=EMPTY_VALUE;
+      out.eligible_mask=0; out.blocked_mask=0; out.reason="ENTRY GATE CLOSED";
       if(!allowed || !macro.valid || !VGValidNumber(macro.value) || !VGValidQuote(bid,ask) ||
          bid<=0.0 || ask<=0.0 || !ladder.classified) { Reset(); return; }
       const double midpoint=bid+(ask-bid)*0.5;
@@ -210,7 +211,11 @@ public:
             if((mask&(1<<i))!=0 && VGAdverseCross(dir,m_previous,quote,ladder.prices[i]))
               { chosen=i; if(dir==VG_BUY) break; }
          if(chosen>=0)
-           { out.direction=dir; out.pivot_index=chosen; out.pivot=ladder.prices[chosen]; out.quote=quote; out.reason="FRESH CROSS"; }
+           {
+            out.direction=dir; out.pivot_index=chosen; out.pivot=ladder.prices[chosen]; out.quote=quote;
+            out.previous_quote=m_previous; out.eligible_mask=eligible; out.blocked_mask=blocked_mask;
+            out.reason="FRESH CROSS";
+           }
          else
            {
             out.reason="NO FRESH CROSS";

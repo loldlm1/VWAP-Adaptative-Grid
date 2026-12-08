@@ -15,12 +15,13 @@ struct VGRegimeDecision
    double expansion;
    double p80;
    int samples;
+   datetime observed_bar; // Source of the last comparable regime observation.
   };
 
 void VGRegimeUnknown(VGRegimeDecision &state)
   {
    state.known=false;
-   state.normal_count=0;
+   state.normal_count=0; state.observed_bar=0;
   }
 
 bool VGNearestRank80(const double &values[],const int count,double &value)
@@ -171,6 +172,8 @@ private:
               {
                VGRegimeObserve(m_buy,VG_BUY,ker,expansion,p80,n);
                VGRegimeObserve(m_sell,VG_SELL,ker,expansion,p80,n);
+               m_buy.observed_bar=(m_buy.known ? m_bar : 0);
+               m_sell.observed_bar=(m_sell.known ? m_bar : 0);
               }
             else Unknown();
            }

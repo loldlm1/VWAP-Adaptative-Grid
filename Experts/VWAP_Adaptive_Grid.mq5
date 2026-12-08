@@ -301,7 +301,7 @@ void OnTick()
      {
       VGRegimeDecision context; ZeroMemory(context);
       if(vg_research.Enabled() || Planning_Policy==ADAPTIVE_17) g_regime.Snapshot(signal.direction,context);
-      g_basket.Start(tick,signal,ladder,micro,context,g_extended_ladder);
+      g_basket.Start(tick,signal,ladder,micro,context,g_extended_ladder,macro,g_market.LastClosedM1());
      }
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()) &&
                                                 market_ready,g_regime.State(g_basket.Direction()),market_ready);

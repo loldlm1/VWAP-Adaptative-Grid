@@ -9,6 +9,8 @@ struct VGEntrySignal
    int pivot_index;
    double pivot;
    double quote;
+   double previous_quote; // Observation only; never used for admission.
+   int eligible_mask,blocked_mask;
    string reason;
   };
 
@@ -41,7 +43,8 @@ public:
       out.direction=VG_NEUTRAL;
       out.pivot_index=-1;
       out.pivot=EMPTY_VALUE;
-      out.quote=EMPTY_VALUE;
+      out.quote=EMPTY_VALUE; out.previous_quote=EMPTY_VALUE;
+      out.eligible_mask=0; out.blocked_mask=0;
       out.reason="MARKET DATA UNAVAILABLE";
       if(!allowed || !macro.valid || !micro.valid || ladder.count<2 ||
          ladder.count>VG_LEGACY_MAX_PIVOTS || !VGValidQuote(bid,ask) ||

@@ -15,6 +15,48 @@ def export(rows):
 
 
 class ResearchTests(unittest.TestCase):
+    def test_opportunity_context_is_causal_and_required(self):
+        # The context belongs to a genuine signal, not to an arbitrary later tick.
+        fields = ('opportunity=1;direction=1;quote=100;pivot=100;previous_quote=101;'
+                  'bid=99;ask=100;macro_anchor=3600;micro_anchor=3600;'
+                  'm1_closed=3900;pivot_period=3600;pivot_source=2700;profile=INTRADAY;'
+                  'macro_observations=5;micro_observations=5;macro=90;micro=110;sigma=5;'
+                  'macro_sigma_distance=1.9;pivot_sigma_distance=-2;bandwidth=0.0909090909;spread=1;'
+                  'regime_bar=3780;regime_seconds=180;samples=20;frozen=0;ledger_known=1;'
+                  'free_margin=100;account_volume=0;'
+                  'regime_known=1;ker=0;expansion=0;p80=0;ready=1;'
+                  'eligible_mask=4;blocked_mask=0;initial_index=2;'
+                  'cost_quality=VG_COST_KNOWN;cost_usable=1;cost_bootstrap=0;'
+                  'entry_cost=0;exit_cost=0;budget=10;ceiling=40;planning_ready=1')
+        def check(detail):
+            rows = [(0,'RUN','schema=5'), (0,'RUN_CONFIG','opportunity_context=1'),
+                    (0,'PLANNING_OPPORTUNITY','opportunity=1;policy=ADAPTIVE_17;direction=1;quote=100;pivot=100')]
+            if detail is not None:
+                rows.append((0,'OPPORTUNITY_CONTEXT',detail))
+            rows.append((0,'RUN_END',f'complete=1;rows={len(rows)+1}'))
+            stream = io.StringIO()
+            writer = csv.writer(stream)
+            writer.writerow(['seq','time_msc','basket','event','level','bid','ask','detail'])
+            # Equal millisecond timestamps are ordered by the event sequence.
+            for i, (basket,event,value) in enumerate(rows,1):
+                writer.writerow([i,3960000,basket,event,0,99,100,value])
+            stream.seek(0)
+            return analyze(stream)
+        result = check(fields)
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['opportunity_contexts'], 1)
+        for bad in (None, fields.replace('opportunity=1','opportunity=2'),
+                    fields.replace('m1_closed=3900','m1_closed=3960'),
+                    fields.replace('regime_bar=3780','regime_bar=3960'),
+                    fields.replace('previous_quote=101','previous_quote=100'),
+                    fields.replace('blocked_mask=0','blocked_mask=4'),
+                    fields.replace('entry_cost=0','entry_cost=NA'),
+                    fields.replace('pivot_source=2700','pivot_source=3960'),
+                    fields.replace('macro=90;','macro=NA;'),
+                    fields.replace('frozen=0','frozen=1')):
+            with self.subTest(detail=bad):
+                self.assertFalse(check(bad)['integrity_ok'])
+
     def test_operational_state_transitions_and_legacy_status(self):
         rows = [(0,'RUN','schema=5'),
                 (1,'STATUS','RECOVERY REQUIRED: waiting for deal history'),
