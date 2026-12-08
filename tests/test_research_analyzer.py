@@ -191,6 +191,23 @@ class ResearchTests(unittest.TestCase):
                                  (1,'BASKET_CLOSED','net=100'), (0,'RUN_END','complete=1;rows=4')]))
         self.assertFalse(report['integrity_ok'])
 
+    def test_economic_universe_requires_complete_linked_sample(self):
+        rows = [(0,'RUN','schema=5'), (0,'RUN_CONFIG','economic_universe=1'),
+                (0,'ADAPTIVE17_SEARCH','opportunity=2;expected=4;evaluated=3;pruned=1;unvisited=0;feasible=2;frontier=1;complete=1'),
+                (0,'ADAPTIVE17_FRONTIER','opportunity=2;mask=3;loss=10;peak_lots=0.02;rbr=1;nrd=2;nsc=3;ase=0.5'),
+                (0,'ECONOMIC_UNIVERSE','opportunity=2;complete=1;feasible=2;frontier=1;sampled=2;abstention=1;local_net=0;rule=FIRST_CARDINALITY_MIN_EXCLUDED_INCUMBENT'),
+                (0,'ECONOMIC_CANDIDATE','opportunity=2;mask=3;frontier=1;incumbent=1;entries=2;depth=2;invalidation=80;initial_volume=0.01;loss=10;margin=2;peak_lots=0.02;rbr=1;nrd=2;nsc=3;ase=0.5'),
+                (0,'ECONOMIC_CANDIDATE','opportunity=2;mask=1;frontier=0;incumbent=0;entries=1;depth=1;invalidation=90;initial_volume=0.01;loss=9;margin=1;peak_lots=0.01;rbr=2;nrd=3;nsc=0;ase=NA')]
+        def check(events):
+            return analyze(export(events+[(0,'RUN_END',f'complete=1;rows={len(events)+1}')]))
+        result = check(rows)
+        self.assertTrue(result['integrity_ok'], result['errors'])
+        self.assertEqual(result['economic_candidates'], 2)
+        for changed in (rows[:4], rows[:-1], rows+[rows[-1]],
+                        rows[:-1]+[(0,'ECONOMIC_CANDIDATE',rows[-1][2].replace('frontier=0','frontier=1'))],
+                        rows[:4]+[(0,'ECONOMIC_UNIVERSE',rows[4][2].replace('feasible=2','feasible=1'))]+rows[5:]):
+            self.assertFalse(check(changed)['integrity_ok'])
+
     def test_search_accounting_and_selection(self):
         rows = [(0,'RUN','schema=5'), (0,'ADAPTIVE17_SEARCH','opportunity=2;expected=4;evaluated=3;pruned=1;unvisited=0;feasible=2;frontier=1;complete=1'),
                 (0,'ADAPTIVE17_FRONTIER','opportunity=2;mask=3;loss=10;peak_lots=0.02;rbr=1;nrd=2;nsc=3;ase=0.5'),

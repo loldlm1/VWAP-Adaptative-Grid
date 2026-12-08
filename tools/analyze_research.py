@@ -171,12 +171,15 @@ def analyze(stream):
     search, snapshot = None, None
     incomplete_searches = 0
     context_contract, pending_context, last_context_id, contexts = False, None, 0, 0
+    economic_contract, economic_candidates = False, 0
     def issue(message):
         if len(errors) < 100:
             errors.append(message)
     def finish_search():
         if search and len(search['masks']) != search['frontier']:
             issue('Incomplete search frontier: ' + search['opportunity'])
+        if search and economic_contract and (search['sampled'] is None or len(search['sample']) != search['sampled']):
+            issue('Incomplete economic sample: ' + search['opportunity'])
     def finish_snapshot():
         if snapshot:
             if snapshot['slots'] != set(range(17)) or set(snapshot['prices']) != set(range(snapshot['unique'])):
@@ -220,8 +223,9 @@ def analyze(stream):
                     schema = fields.get('schema')
                     if rows != 1 or schema not in ('4', '5'):
                         issue('Invalid RUN provenance')
-                elif event == 'RUN_CONFIG' and fields.get('opportunity_context') == '1':
-                    context_contract = True
+                elif event == 'RUN_CONFIG':
+                    context_contract = fields.get('opportunity_context') == '1'
+                    economic_contract = fields.get('economic_universe') == '1'
                 elif event == 'PLANNING_OPPORTUNITY' and context_contract and fields.get('policy') == 'ADAPTIVE_17':
                     opportunity = int(fields['opportunity'])
                     if opportunity <= last_context_id or basket != 0:
@@ -339,7 +343,8 @@ def analyze(stream):
                     scope = fields.get('scope')
                     if scope not in (None, 'FULL', 'BOOTSTRAP_SINGLETON') or (scope == 'BOOTSTRAP_SINGLETON' and (expected > 1 or (complete == '1' and expected != 1))):
                         issue('Invalid search scope at row ' + str(rows))
-                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set(), 'scope':scope}
+                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set(), 'scope':scope, 'feasible':feasible,
+                              'sampled':None, 'sample':set(), 'incumbent':None}
                     incomplete_searches += int(complete != '1')
                 elif event == 'ADAPTIVE17_FRONTIER':
                     mask = int(fields['mask'])
@@ -353,11 +358,45 @@ def analyze(stream):
                         if fields['ase'] != 'NA' and number(fields['ase']) < 0:
                             raise ValueError('Negative spacing metric')
                         search['masks'].add(mask)
+                elif event == 'ECONOMIC_UNIVERSE':
+                    sampled = int(fields['sampled'])
+                    if (not economic_contract or not search or search['sampled'] is not None or basket != 0 or
+                        fields['opportunity'] != search['opportunity'] or int(fields['complete']) != int(search['complete']) or
+                        int(fields['feasible']) != search['feasible'] or int(fields['frontier']) != search['frontier'] or
+                        len(search['masks']) != search['frontier'] or not 0 <= sampled <= min(10,search['feasible']) or
+                        (not search['complete'] and sampled) or (search['complete'] and search['feasible'] and not sampled) or
+                        fields['abstention'] != '1' or number(fields['local_net']) != 0 or
+                        fields['rule'] != 'FIRST_CARDINALITY_MIN_EXCLUDED_INCUMBENT'):
+                        raise ValueError('Invalid economic sample summary')
+                    search['sampled'] = sampled
+                elif event == 'ECONOMIC_CANDIDATE':
+                    mask = int(fields['mask'])
+                    if (not economic_contract or not search or search['sampled'] is None or basket != 0 or
+                        fields['opportunity'] != search['opportunity'] or mask in search['sample'] or
+                        len(search['sample']) >= search['sampled'] or not 0 < mask < 1<<17 or
+                        selected_geometry(fields) is None or int(fields['entries']) > 8 or
+                        int(fields['frontier']) != int(mask in search['masks']) or
+                        int(fields['incumbent']) != int(not search['sample']) or
+                        (not search['sample'] and mask not in search['masks']) or
+                        (search['scope'] == 'BOOTSTRAP_SINGLETON' and mask != 1)):
+                        raise ValueError('Invalid economic candidate identity')
+                    if min(number(fields[k]) for k in ('loss','margin','rbr','nrd','nsc')) < 0 or min(number(fields[k]) for k in ('initial_volume','peak_lots','invalidation')) <= 0:
+                        raise ValueError('Invalid economic candidate valuation')
+                    if int(fields['entries']) == 1:
+                        if fields['ase'] != 'NA':
+                            raise ValueError('Singleton spacing must be unknown')
+                    elif number(fields['ase']) < 0:
+                        raise ValueError('Negative economic candidate spacing')
+                    if not search['sample']:
+                        search['incumbent'] = mask
+                    search['sample'].add(mask)
+                    economic_candidates += 1
                 elif event == 'GEOMETRY_SELECTED':
                     selected[basket] = {k:fields[k] for k in ('mask','entries','depth') if k in fields}
                     if fields.get('effective') == 'ADAPTIVE_17':
                         if (not search or not search['complete'] or search['opportunity'] != fields['opportunity'] or
-                            int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier']):
+                            int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier'] or
+                            (economic_contract and (search['incumbent'] != int(fields['mask']) or len(search['sample']) != search['sampled']))):
                             issue('Selected mask outside complete frontier at row ' + str(rows))
                 elif event == 'LADDER_SNAPSHOT':
                     unique = int(fields['unique'])
@@ -430,7 +469,7 @@ def analyze(stream):
                                    'unresolved_baskets':sum(c == 'VG_STRUCTURAL_UNKNOWN' for c in attribution_latest.values())},
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
             'events':dict(counts), 'incomplete_searches':incomplete_searches, 'opportunity_contexts':contexts,
-            'equity_drawdown':None, 'economic_qualified':False}
+            'economic_candidates':economic_candidates, 'equity_drawdown':None, 'economic_qualified':False}
 
 
 def main():

@@ -1944,6 +1944,46 @@ void ExtendedPlanningScenarios()
          "V7 migration does not invent profile or reservation data");
   }
 
+// Expectations from the independent existing irregular_full oracle:
+// eight feasible masks, mask 11 dominated, winner 9. Sampling is mask-ordered.
+void ResearchCandidateScenarios()
+  {
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.adaptive17=true; c.costs_known=true; c.ledger_known=true;
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100; c.tick.bid=99; c.tick_size=1; c.free_margin=1000; c.recovery_offset=2;
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=7; ladder.classified=true; ladder.sigma=5;
+   double prices[7]={70,78,87,94,100,109,122};
+   for(int i=0;i<7;i++) { ladder.prices[i]=prices[i]; ladder.buy_zone[i]=VG_DEEP; }
+   VGConfig config; ZeroMemory(config); config.max_grid_entries=5; config.recovery_offset=2; config.invalidation_offset=1;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=4; signal.pivot=100;
+   VGPlanResult winner,control; VGPlanResult frontier[],control_frontier[]; VGExtendedSearchReport report,control_report;
+   VGResearchUniverse universe;
+   const bool found=VGSelectExtendedPlan(market,c,ladder,signal,config,95,winner,frontier,report,true,universe);
+   Check(found && report.complete && report.feasible==8 && report.frontier_count==7 && universe.complete && universe.count==6,
+         "Research universe accounts for full search without retaining every feasible mask");
+   int masks[6]={9,1,11,3,7,15};
+   bool exact=universe.count==6;
+   for(int i=0;i<universe.count && i<6;i++)
+      exact=exact && VGPlanMask(universe.items[i].plan)==masks[i] && universe.on_frontier[i]==(i!=2);
+   Check(exact,"Deterministic sample includes incumbent, singleton and a dominated alternative");
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,95,control,control_frontier,control_report) &&
+         VGPlanMask(winner.plan)==9 && VGPlanMask(control.plan)==9 && report.feasible==control_report.feasible &&
+         report.frontier_count==control_report.frontier_count && winner.loss==control.loss,
+         "Research observation does not alter incumbent selection");
+   c.cost_bootstrap=true; c.base=0.03;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,20,winner,frontier,report,true,universe) &&
+         universe.complete && universe.count==1 && VGPlanMask(universe.items[0].plan)==1 &&
+         MathAbs(universe.items[0].next_volume-0.01)<1e-9,"Provisional cost search exposes only its feasible singleton");
+   c.cost_bootstrap=false; c.base=0.01;
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,5,winner,frontier,report,true,universe) &&
+         universe.complete && universe.count==0,"Complete infeasible search has no actionable geometry");
+   c.costs_known=false;
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,95,winner,frontier,report,true,universe) &&
+         !universe.complete && universe.count==0,"Invalid search cannot expose a stale sample");
+  }
+
 void ExtendedExitScenarios()
   {
    CVGTestExitProjection p; p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
@@ -2293,6 +2333,7 @@ int VGRunFoundationTests()
    OperationalStateScenarios();
    AdaptiveAdditionGateScenarios();
    ExtendedPlanningScenarios();
+   ResearchCandidateScenarios();
    PlannerOracleScenarios();
    ExtendedExitScenarios();
    ActivationTargetValuationScenarios();
