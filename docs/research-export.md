@@ -104,3 +104,11 @@ ADDITION_CROSS adds Macro relation, directional regime, market readiness, cost q
 ### Economic candidate sample (Story #70)
 
 `RUN_CONFIG` adds `economic_universe=1`. Every ADAPTIVE_17 search emits `ECONOMIC_UNIVERSE` after the existing frontier events. It reports complete/feasible/frontier/sample counts and zero local payoff of abstention (not sequential strategy equity). An incomplete search emits no candidate. On a complete feasible search, up to ten `ECONOMIC_CANDIDATE` rows are deduplicated and ordered: incumbent, feasible singleton if any, minimum mask excluded from the final structural frontier if any, then the first feasible mask of each remaining cardinality in ascending cardinality (mask order in the existing exhaustive search). Every sampled plan is from the same hard-feasibility evaluation, never a new or revalued plan. `frontier` indicates final frontier membership; `incumbent` marks the first row. The sample is deliberately not exhaustive or statistically representative; it is a bounded predecision research subset. Counts retain the full feasible universe; no outcome or probability is implied. Cost-bootstrap scope still permits only the minimum-volume singleton. No sample is used by actual selection.
+
+### Entry/geometry replay (Story #70)
+
+The native Tester-only `GEOMETRY_REPLAY_*` stream is separate from the existing fixed-exposure `SHADOW_*` stream. Start and termination use the opportunity/mask pair, and every started path has an explicit terminal outcome or censoring. Full fills at observed quote are assumptions, not broker evidence; recovery is the first positive activation attempt. All replay results have `label_eligible=0` pending observed-action parity; censored paths provide no net reward. See [contextual decision contract](contextual-decision.md) for capacity, horizon, limits and preregistered native comparison.
+
+### Contextual decision status (Story #70)
+
+`RUN_CONFIG` adds `contextual_decision=1`. Each completed or incomplete adaptive search emits one `CONTEXTUAL_DECISION`, with its opportunity, `status=NO_MODEL`, a reason (`REPLAY_PARITY_UNVERIFIED` or `INCOMPLETE_SEARCH`), and `mask=NA;model=NA;utility=NA`. This is not a trade decision; it cannot change the incumbent. The additive analyzer contract rejects missing, duplicate, orphan or prematurely qualified decisions.

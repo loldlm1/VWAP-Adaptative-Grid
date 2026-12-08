@@ -1,6 +1,8 @@
 #ifndef VWAP_GRID_RESEARCH_MQH
 #define VWAP_GRID_RESEARCH_MQH
 #include "Shadow.mqh"
+#include "GeometryReplay.mqh"
+#include "ContextualDecision.mqh"
 
 string VGRNum(const double value)
   { return VGValidNumber(value) ? DoubleToString(value,10) : "NA"; }
@@ -89,6 +91,7 @@ private:
    double m_bid,m_ask;
    VGRPost m_post[];
    VGShadowCohort m_shadows[];
+   VGGeometryReplay m_geometry[];
    long m_shadow_attempt;
    long m_active;
    VGRExcursion m_exc;
@@ -156,6 +159,24 @@ private:
       return done;
      }
 
+   void GeometryResult(const VGGeometryReplay &r)
+     {
+      const bool exited=r.status==VG_GEOMETRY_EXIT;
+      Event(exited ? "GEOMETRY_REPLAY_RESULT" : "GEOMETRY_REPLAY_CENSORED",0,0,
+         StringFormat("opportunity=%I64d;mask=%d;reason=%s;start_ms=%I64d;last_ms=%I64d;horizon_ms=%I64d;recovery_ms=%I64d;filled_mask=%d;missed_mask=%d;retired_mask=%d;quote=%s;net_est=%s;budget_r=%s;mark_est=%s;peak=%s;trough=%s;label_eligible=0",
+            r.opportunity,VGPlanMask(r.plan),r.reason,r.start,r.last,r.horizon,r.recovery_ms,r.filled_mask,r.missed_mask,r.retired_mask,
+            VGRNum(r.exit_quote),VGRNum(exited ? r.mark : EMPTY_VALUE),VGRNum(exited ? VGRiskMultiple(r.mark,r.budget) : EMPTY_VALUE),
+            VGRNum(r.mark),VGRNum(r.peak),VGRNum(r.trough)));
+     }
+   void GeometryFill(const VGGeometryReplay &r)
+     {
+      const int i=r.context.live_count-1;
+      Event("GEOMETRY_REPLAY_FILL",0,r.deepest,
+         StringFormat("opportunity=%I64d;mask=%d;fill_ms=%I64d;price=%s;volume=%s;ledger=%s;filled_mask=%d;assumption=OBSERVED_QUOTE",
+            r.opportunity,VGPlanMask(r.plan),r.last,VGRNum(r.context.live[i].price),VGRNum(r.context.live[i].volume),
+            VGRNum(r.context.ledger),r.filled_mask));
+     }
+
    void PostResult(const VGRPost &p,const bool complete)
      {
       double money_best=EMPTY_VALUE,money_worst=EMPTY_VALUE;
@@ -200,8 +221,9 @@ public:
       ZeroMemory(m_exc);
       ArrayResize(m_post,0);
       ArrayResize(m_shadows,0); m_shadow_attempt=0;
+      ArrayResize(m_geometry,0);
       m_buffer="seq,time_msc,basket,event,level,bid,ask,detail\r\n";
-      Event("RUN",0,0,StringFormat("schema=5;version=0.5.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
+      Event("RUN",0,0,StringFormat("schema=5;version=0.6.0;symbol=%s;currency=%s;tester=%d;macro=%s;pivot=%s;micro=%s;pivot_type=%s;entry_mode=%s;deviation=%s;initial_lot=%s;max_levels=%d;fixed_tp=%d;recovery_offset=%d;trailing_offset=%d;invalidation_offset=%d;regime=%d;loss_cap=%s;tick_size=%s;volume_min=%s;volume_step=%s;volume_max=%s;stops_points=%d;freeze_points=%d;deposit=%s;leverage=%d;exit_policy=%s;profit_lock_percent=%s;planning_policy=%s;grid_risk_percent=%s;grid_risk_active=%d;geometry_rule=%s;prefer_multi_entry=%s",
                   VGRKV(symbol),VGRKV(AccountInfoString(ACCOUNT_CURRENCY)),(int)MQLInfoInteger(MQL_TESTER),
                   EnumToString(c.macro_tf),EnumToString(c.pivot_tf),EnumToString(c.micro_tf),
                   EnumToString(c.pivot_type),EnumToString(c.entry_mode),VGRNum(c.deviation),
@@ -222,7 +244,7 @@ public:
       Event("RUN_CONFIG",0,0,"run_id="+stamp+";source_sha=NA;terminal_build="+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD))+
             ";profile="+EnumToString(c.profile)+";custom="+IntegerToString((int)c.custom_profile)+
             ";entry_cap="+IntegerToString(c.max_grid_entries)+";strategy_risk_percent="+VGRNum(c.account_risk_percent)+
-            ";tester_model=NA;tester_dates=NA;tick_history_id=NA;broker_cost_provenance=see_COST_MODEL_and_native_report;opportunity_context=1;economic_universe=1");
+            ";tester_model=NA;tester_dates=NA;tick_history_id=NA;broker_cost_provenance=see_COST_MODEL_and_native_report;opportunity_context=1;economic_universe=1;contextual_decision=1;geometry_replay="+IntegerToString((int)MQLInfoInteger(MQL_TESTER)));
       Print("VG RESEARCH: Common\\Files\\",m_name);
      }
 
@@ -327,6 +349,84 @@ public:
         { Event("BROKER_SL_SYNC",id,0,detail); m_sync_key=sync_key; }
      }
 
+   void ContextualDecision(const long opportunity,const VGResearchUniverse &universe,const long decision_ms)
+     {
+      if(!Enabled()) return;
+      // Deliberately no approved model loader or activation path in v0.6.0.
+      VGContextualEvidence evidence; ZeroMemory(evidence);
+      VGContextualScore scores[];
+      const VGContextualDecision d=VGContextualEvaluate(universe,evidence,scores,decision_ms);
+      Event("CONTEXTUAL_DECISION",0,0,StringFormat("opportunity=%I64d;status=%s;reason=%s;mask=NA;model=NA;utility=NA",
+            opportunity,d.status,d.reason));
+     }
+
+   // Only the native Tester receives hypothetical entry/geometry paths.
+   void GeometryStart(const long opportunity,const VGPlanningContext &context,const VGResearchUniverse &universe,
+                      const double budget,const double ceiling,const VGConfig &config,const VG_COST_QUALITY quality)
+     {
+      if(!Enabled() || !MQLInfoInteger(MQL_TESTER) || !universe.complete) return;
+      const long horizon=VGShadowHorizon(config.pivot_tf);
+      for(int i=0;i<universe.count && Enabled();i++)
+        {
+         VGGeometryReplay r;
+         const bool started=VGGeometryBegin(r,opportunity,context,universe.items[i],budget,ceiling,
+                                           config.profit_lock_percent,horizon,quality);
+         Event("GEOMETRY_REPLAY_START",0,0,
+            StringFormat("opportunity=%I64d;mask=%d;incumbent=%d;start_ms=%I64d;horizon_ms=%I64d;budget=%s;limit=%s;entry_cost=%s;exit_cost=%s;quality=%s;assumption=OBSERVED_QUOTE;label_eligible=0",
+               opportunity,VGPlanMask(r.plan),(int)(i==0),r.start,horizon,VGRNum(budget),VGRNum(r.limit),
+               VGRNum(context.costs_known ? context.entry_cost : EMPTY_VALUE),VGRNum(context.costs_known ? context.cost : EMPTY_VALUE),EnumToString(quality)));
+         if(!started) { GeometryResult(r); continue; }
+         const int n=ArraySize(m_geometry);
+         if(n>=VG_GEOMETRY_REPLAY_LIMIT || ArrayResize(m_geometry,n+1,8)!=n+1)
+           { VGGeometryCensor(r,"CAPACITY"); r.filled_mask=0; GeometryResult(r); continue; }
+         m_geometry[n]=r; GeometryFill(r);
+        }
+     }
+   void GeometryInvalidate(const string reason)
+     {
+      if(Enabled()) for(int i=0;i<ArraySize(m_geometry);i++)
+        { VGGeometryCensor(m_geometry[i],reason); GeometryResult(m_geometry[i]); }
+      ArrayResize(m_geometry,0);
+     }
+   void GeometryTick(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool market_ready,
+                     const bool buy_allowed,const bool sell_allowed,const VG_COST_QUALITY quality,
+                     const double entry_cost,const double exit_cost)
+     {
+      if(!Enabled() || ArraySize(m_geometry)==0) return;
+      CVGPlanningMarket market; market.symbol=m_symbol;
+      CVGExitProjection projection; projection.symbol=m_symbol;
+      VGExitMarket constraints; ZeroMemory(constraints);
+      const double point=SymbolInfoDouble(m_symbol,SYMBOL_POINT);
+      constraints.tick_size=SymbolInfoDouble(m_symbol,SYMBOL_TRADE_TICK_SIZE);
+      constraints.stops=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_STOPS_LEVEL);
+      constraints.freeze=point*(double)SymbolInfoInteger(m_symbol,SYMBOL_TRADE_FREEZE_LEVEL);
+      for(int i=ArraySize(m_geometry)-1;i>=0 && Enabled();i--)
+        {
+         VGGeometryReplay r=m_geometry[i];
+         const int prior_count=r.context.live_count,prior_missed=r.missed_mask,prior_retired=r.retired_mask;
+         const double prior_stop=r.protection.stop; const bool prior_active=r.protection.active;
+         const bool allowed=market_ready && VGAdaptiveAdditionPermission(VGMacroRelation(r.plan.direction,tick.bid,tick.ask,macro),
+                             r.plan.direction==VG_BUY ? buy_allowed : sell_allowed);
+         if(quality!=VG_COST_KNOWN || entry_cost!=r.context.entry_cost || exit_cost!=r.context.cost)
+            VGGeometryCensor(r,"COST_CHANGED");
+         else VGGeometryStep(market,projection,r,tick,constraints,allowed);
+         if(r.context.live_count>prior_count) GeometryFill(r);
+         if(prior_missed!=r.missed_mask || prior_retired!=r.retired_mask)
+            Event("GEOMETRY_REPLAY_LEVELS",0,0,StringFormat("opportunity=%I64d;mask=%d;missed_mask=%d;retired_mask=%d",
+                  r.opportunity,VGPlanMask(r.plan),r.missed_mask,r.retired_mask));
+         if(r.protection.active && (!prior_active || prior_stop!=r.protection.stop))
+            Event("GEOMETRY_REPLAY_PROTECTION",0,0,StringFormat("opportunity=%I64d;mask=%d;stop=%s;activation_ms=%I64d;peak=%s",
+                  r.opportunity,VGPlanMask(r.plan),VGRNum(r.protection.stop),r.protection.activation_ms,VGRNum(r.protection.peak)));
+         if(r.status==VG_GEOMETRY_OPEN) m_geometry[i]=r;
+         else
+           {
+            GeometryResult(r); const int last=ArraySize(m_geometry)-1;
+            if(i!=last) m_geometry[i]=m_geometry[last];
+            ArrayResize(m_geometry,last);
+           }
+        }
+     }
+
    void Tick(const MqlTick &tick)
      {
       if(!Enabled()) return;
@@ -421,6 +521,7 @@ public:
                ShadowResult(m_shadows[i],k);
               }
       ArrayResize(m_shadows,0);
+      GeometryInvalidate("RUN_END");
       for(int i=0;i<ArraySize(m_post);i++) PostResult(m_post[i],false);
       Event("RUN_END",0,0,"complete=1;rows="+IntegerToString(m_seq+1));
       Flush();

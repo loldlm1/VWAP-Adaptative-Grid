@@ -2348,6 +2348,8 @@ public:
                      VGRNum(candidate.loss),VGRNum(candidate.margin),VGRNum(candidate.peak_lots),VGRNum(candidate.rbr),
                      VGRNum(candidate.nrd),VGRNum(candidate.nsc),VGRNum(candidate.ase)));
               }
+            vg_research.ContextualDecision(m_opportunity,universe,tick.time_msc);
+            vg_research.GeometryStart(m_opportunity,context,universe,budget,ceiling,m_config,m_cost_quality);
            }
          if(!feasible) { ResearchPlanningReject(search.reason); Status("ENTRY BLOCKED: "+search.reason); return; }
          plan=geometry_selected.plan; volume=geometry_selected.next_volume; loss=geometry_selected.loss; margin=geometry_selected.margin;
@@ -2574,6 +2576,12 @@ public:
       m_research_previous=true; m_research_quote=quote; m_research_id=m_record.identity;
      }
 
+   void ResearchGeometryTick(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool market_ready,
+                             const bool buy_allowed,const bool sell_allowed)
+     {
+      if(vg_research.Enabled()) vg_research.GeometryTick(tick,macro,market_ready,buy_allowed,sell_allowed,
+                                                        m_cost_quality,m_entry_cost,m_cost);
+     }
    long ResearchId() { return m_record.identity; }
    bool ResearchFrozenChanged(const long id,const int filled,const int missed)
      { return m_record.phase!=VG_FLAT && m_record.planning_policy==ADAPTIVE_17 && m_record.plan.depth>0 &&

@@ -109,3 +109,9 @@ Use the same draft integration branch, now containing the code contraction at 63
 ## v0.5.0 owner-approved cumulative checkpoint
 
 Use the consolidated procedure in [ADAPTIVE_17](adaptive-17.md), both compiler logs and one runner invocation at the exact candidate SHA. Previous expected RED counts and 177/177 historical evidence are not current results. Preserve observed errors, warnings and failures; no interim native execution required solely to replay an unobserved historical RED.
+
+## v0.6.0 consolidated native checkpoint — Story #70 / PR #77
+
+After both source batches, sync `implement/contextual-decision-engine` at the pinned candidate SHA recorded in PR #77 (verify local source tree against that SHA; never substitute main or an older EX5). Compile `VWAP_Adaptive_Grid.mq5` and `VWAPGrid_Foundation_Test.mq5`, record exact diagnostics, terminal/MetaEditor build and loaded binary SHA256. Run the existing cumulative Foundation EA once in Tester/Demo, retain the actual total and all failures. New native fixtures are authored, not observed RED or GREEN; resolve pending affected checks and preserve the distinction from executed offline RED/GREEN. Correct defects and rerun affected checks before review. Verify fourteen inputs, version labels and existing risk/state contracts. No live orders.
+
+Only after clean compilation and runner, use matched short real-tick development windows in both profiles as specified in [contextual-decision.md](contextual-decision.md#preregistered-observed-action-parity-gate). Preserve both reports, Journal, presets, exact source/build/EX5, CSV and timings privately. Run the existing analyzer; compare actual trace and supported replay, not just balance. Review overhead and exclusions explicitly. No reserved-window access or repeated long development backtest merely for this checkpoint. Native evidence, Standards/Spec review on the same final SHA and owner QA remain required before any acceptance or merge.
