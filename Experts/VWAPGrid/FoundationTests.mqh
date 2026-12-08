@@ -11,6 +11,8 @@
 #include "Profiles.mqh"
 #include "ExtendedGeometry.mqh"
 #include "ExtendedPlanning.mqh"
+#include "OpportunityResearch.mqh"
+#include "GeometryReplay.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
 #include "CloseReconciliation.mqh"
@@ -1048,6 +1050,48 @@ void ProfileResolutionScenarios()
          "Invalid public profile or policy rejected without fallback");
   }
 
+void OpportunityContextScenarios()
+  {
+   const datetime now=D'2026.01.05 10:30:00';
+   VGConfig config; ZeroMemory(config); config.profile=INTRADAY;
+   config.macro_tf=PERIOD_D1; config.pivot_tf=PERIOD_H4; config.micro_tf=PERIOD_M15;
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=3; ladder.classified=true;
+   ladder.period=VGAnchor(now,config.pivot_tf); ladder.source=ladder.period-14400;
+   for(int i=0;i<3;i++) { ladder.prices[i]=90.0+10.0*i; ladder.buy_zone[i]=VG_DEEP; }
+   VGVWAPSnapshot macro,micro; ZeroMemory(macro); ZeroMemory(micro);
+   macro.valid=true; macro.value=90.0; macro.anchor=VGAnchor(now,config.macro_tf); macro.observations=630;
+   micro.valid=true; micro.value=110.0; micro.sigma=5.0; micro.anchor=ladder.period; micro.observations=150;
+   CVGExtendedSignals signals; VGEntrySignal signal;
+   signals.Evaluate(100.0,101.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL && signal.previous_quote==EMPTY_VALUE,"Context baseline cannot supply a phantom opportunity");
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_BUY && signal.previous_quote==101.0 && signal.eligible_mask==7 && signal.blocked_mask==0,
+         "Context retains the actual pre-cross executable quote and masks");
+   MqlTick tick; ZeroMemory(tick); tick.time=now; tick.time_msc=(long)now*1000; tick.bid=99.0; tick.ask=100.0;
+   VGRegimeDecision regime; ZeroMemory(regime); regime.known=true; regime.observed_bar=now-900; regime.samples=20;
+   VGPlanningContext planning; ZeroMemory(planning); planning.costs_known=true; planning.ledger_known=true;
+   const string detail=VGROpportunityContext(1,config,tick,signal,macro,micro,now-60,regime,ladder,
+                                            planning,VG_COST_KNOWN,true,true,10.0,40.0);
+   Check(StringFind(detail,"opportunity=1;direction=1;quote=100.0000000000;pivot=100.0000000000;previous_quote=101.0000000000")>=0 &&
+         StringFind(detail,";pivot_sigma_distance=-2.0000000000;")>=0 &&
+         StringFind(detail,";entry_cost=0.0000000000;exit_cost=0.0000000000;")>=0,
+         "Context captures known zero costs and independently expected normalized distance");
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL && signal.previous_quote==EMPTY_VALUE,"Same-millisecond stationary quote cannot duplicate an opportunity");
+   signals.Evaluate(100.0,101.0,macro,ladder,false,signal);
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   Check(signal.direction==VG_NEUTRAL && signal.previous_quote==EMPTY_VALUE,"Gate reopening only establishes a baseline");
+   signals.Evaluate(100.0,101.0,macro,ladder,true,signal);
+   signals.Evaluate(99.0,100.0,macro,ladder,true,signal);
+   planning.costs_known=false; regime.known=false;
+   const string unknown=VGROpportunityContext(2,config,tick,signal,macro,micro,now-60,regime,ladder,
+                                              planning,VG_COST_UNAVAILABLE,false,false,EMPTY_VALUE,EMPTY_VALUE);
+   Check(StringFind(unknown,";ker=NA;expansion=NA;p80=NA;")>=0 &&
+         StringFind(unknown,";entry_cost=NA;exit_cost=NA;")>=0 &&
+         StringFind(unknown,";budget=NA;ceiling=NA;planning_ready=0")>=0,
+         "Unknown research inputs remain unknown rather than numeric zero");
+  }
+
 void ExtendedGeometryScenarios()
   {
    MqlRates previous; ZeroMemory(previous);
@@ -1901,6 +1945,108 @@ void ExtendedPlanningScenarios()
          "V7 migration does not invent profile or reservation data");
   }
 
+// Expectations from the independent existing irregular_full oracle:
+// eight feasible masks, mask 11 dominated, winner 9. Sampling is mask-ordered.
+void ResearchCandidateScenarios()
+  {
+   CVGTestPlanningMarket market;
+   VGPlanningContext c; ZeroMemory(c);
+   c.adaptive17=true; c.costs_known=true; c.ledger_known=true;
+   c.base=0.01; c.minimum=0.01; c.maximum=1.0; c.step=0.01;
+   c.tick.ask=100; c.tick.bid=99; c.tick_size=1; c.free_margin=1000; c.recovery_offset=2;
+   VGExtendedLadder ladder; ZeroMemory(ladder); ladder.count=7; ladder.classified=true; ladder.sigma=5;
+   double prices[7]={70,78,87,94,100,109,122};
+   for(int i=0;i<7;i++) { ladder.prices[i]=prices[i]; ladder.buy_zone[i]=VG_DEEP; }
+   VGConfig config; ZeroMemory(config); config.max_grid_entries=5; config.recovery_offset=2; config.invalidation_offset=1;
+   VGEntrySignal signal; ZeroMemory(signal); signal.direction=VG_BUY; signal.pivot_index=4; signal.pivot=100;
+   VGPlanResult winner,control; VGPlanResult frontier[],control_frontier[]; VGExtendedSearchReport report,control_report;
+   VGResearchUniverse universe;
+   const bool found=VGSelectExtendedPlan(market,c,ladder,signal,config,95,winner,frontier,report,true,universe);
+   Check(found && report.complete && report.feasible==8 && report.frontier_count==7 && universe.complete && universe.count==6,
+         "Research universe accounts for full search without retaining every feasible mask");
+   int masks[6]={9,1,11,3,7,15};
+   bool exact=universe.count==6;
+   for(int i=0;i<universe.count && i<6;i++)
+      exact=exact && VGPlanMask(universe.items[i].plan)==masks[i] && universe.on_frontier[i]==(i!=2);
+   Check(exact,"Deterministic sample includes incumbent, singleton and a dominated alternative");
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,95,control,control_frontier,control_report) &&
+         VGPlanMask(winner.plan)==9 && VGPlanMask(control.plan)==9 && report.feasible==control_report.feasible &&
+         report.frontier_count==control_report.frontier_count && winner.loss==control.loss,
+         "Research observation does not alter incumbent selection");
+   c.cost_bootstrap=true; c.base=0.03;
+   Check(VGSelectExtendedPlan(market,c,ladder,signal,config,20,winner,frontier,report,true,universe) &&
+         universe.complete && universe.count==1 && VGPlanMask(universe.items[0].plan)==1 &&
+         MathAbs(universe.items[0].next_volume-0.01)<1e-9,"Provisional cost search exposes only its feasible singleton");
+   c.cost_bootstrap=false; c.base=0.01;
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,5,winner,frontier,report,true,universe) &&
+         universe.complete && universe.count==0,"Complete infeasible search has no actionable geometry");
+   c.costs_known=false;
+   Check(!VGSelectExtendedPlan(market,c,ladder,signal,config,95,winner,frontier,report,true,universe) &&
+         !universe.complete && universe.count==0,"Invalid search cannot expose a stale sample");
+  }
+
+// Independent linear $1 per price unit per 0.01 lot, executable quote fills.
+class CVGReplayTestProjection : public CVGExitProjection
+  {
+protected:
+   virtual bool GrossProfit(const VGExposure &leg,const double price,double &gross)
+     { gross=(double)direction*(price-leg.price)*leg.volume*100.0; return true; }
+  };
+void GeometryReplayScenarios()
+  {
+   CVGTestPlanningMarket market; CVGReplayTestProjection projection;
+   VGPlanningContext c; ZeroMemory(c); c.adaptive17=true; c.costs_known=true; c.ledger_known=true;
+   c.base=0.01; c.minimum=0.01; c.maximum=1; c.step=0.01; c.tick_size=1; c.free_margin=1000; c.recovery_offset=2;
+   c.tick.time=3600; c.tick.time_msc=3600000; c.tick.bid=99; c.tick.ask=100;
+   VGPlanResult candidate; ZeroMemory(candidate); candidate.complete=true; candidate.status=VG_PLAN_FEASIBLE;
+   candidate.next_volume=0.01; candidate.loss=10; candidate.plan.direction=VG_BUY; candidate.plan.start=2;
+   candidate.plan.depth=1; candidate.plan.selected_mask=1; candidate.plan.invalidation_index=1; candidate.plan.ladder.count=5;
+   for(int i=0;i<5;i++) candidate.plan.ladder.prices[i]=80+10*i;
+   VGGeometryReplay r; VGExitMarket m; ZeroMemory(m); m.tick_size=1; m.stops=1;
+   Check(VGGeometryBegin(r,1,c,candidate,10,40,50,7200000,VG_COST_KNOWN),"Geometry replay begins with observed executable initial quote");
+   MqlTick tick=c.tick; tick.time++; tick.time_msc+=1000; tick.bid=89; tick.ask=90;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.status==VG_GEOMETRY_EXIT && r.reason=="INVALIDATION" && r.mark==-11,
+         "BUY gap below hard boundary uses observed bid, not the stop price");
+   VGGeometryBegin(r,2,c,candidate,10,40,50,7200000,VG_COST_KNOWN);
+   tick=c.tick; tick.time++; tick.time_msc+=1000; tick.bid=110; tick.ask=111;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.status==VG_GEOMETRY_OPEN && r.protection.active && r.protection.stop==105,
+         "Recovery first arms the existing positive monetary protection");
+   tick.time++; tick.time_msc+=1000; tick.bid=104; tick.ask=105;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.status==VG_GEOMETRY_EXIT && r.reason=="PROTECTION" && r.mark==4,
+         "Protective exit records actual observed quote, not guaranteed floor");
+   candidate.plan.direction=VG_SELL; candidate.plan.invalidation_index=3; c.tick.bid=100; c.tick.ask=101;
+   VGGeometryBegin(r,3,c,candidate,10,40,50,7200000,VG_COST_KNOWN);
+   tick=c.tick; tick.time++; tick.time_msc+=1000; tick.bid=89; tick.ask=90;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.protection.active && r.protection.stop==95,"SELL recovery mirrors executable ask and protective stop");
+   tick.time++; tick.time_msc+=1000; tick.bid=95; tick.ask=96;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.status==VG_GEOMETRY_EXIT && r.mark==4,"SELL protective exit values the observed ask");
+   candidate.plan.direction=VG_BUY; candidate.plan.depth=2; candidate.plan.selected_mask=3;
+   candidate.plan.invalidation_index=0; candidate.loss=30; c.tick.bid=99; c.tick.ask=100;
+   VGGeometryBegin(r,4,c,candidate,30,40,50,7200000,VG_COST_KNOWN);
+   tick=c.tick; tick.time++; tick.time_msc+=1000; tick.bid=98; tick.ask=99;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   tick.time++; tick.time_msc+=1000; tick.bid=89; tick.ask=90;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.status==VG_GEOMETRY_OPEN && r.deepest==2 && r.context.live_count==2 && r.filled_mask==3,
+         "Eligible adverse crossing reuses full remaining-plan evaluation and adds the second leg");
+   VGGeometryBegin(r,5,c,candidate,30,40,50,7200000,VG_COST_KNOWN);
+   tick=c.tick; tick.time++; tick.time_msc+=1000; tick.bid=98; tick.ask=99;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   tick.time++; tick.time_msc+=1000; tick.bid=89; tick.ask=90;
+   VGGeometryStep(market,projection,r,tick,m,false);
+   Check(r.context.live_count==1 && r.missed_mask==2,"Closed gate records missed crossing without hypothetical fill");
+   VGGeometryBegin(r,6,c,candidate,30,40,50,1000,VG_COST_KNOWN);
+   tick=c.tick; tick.time+=2; tick.time_msc+=2000;
+   VGGeometryStep(market,projection,r,tick,m,true);
+   Check(r.status==VG_GEOMETRY_CENSORED && r.reason=="HORIZON","Unobserved horizon outcome remains censored");
+   Check(!VGGeometryBegin(r,7,c,candidate,30,40,50,7200000,VG_COST_PROVISIONAL),"Unverified cost cannot create a usable replay trajectory");
+  }
+
 void ExtendedExitScenarios()
   {
    CVGTestExitProjection p; p.direction=VG_BUY; p.origin=100.0; p.rate=10.0; p.charges=0.0;
@@ -2232,12 +2378,41 @@ void OperationalStateScenarios()
 
 #include "DashboardLayoutScenarios.mqh"
 
+void ContextualDecisionScenarios()
+  {
+   VGResearchUniverse u; ZeroMemory(u); u.complete=true; u.count=2;
+   u.items[0].plan.selected_mask=1; u.items[1].plan.selected_mask=3;
+   u.items[0].plan.depth=1; u.items[1].plan.depth=2;
+   VGContextualEvidence e; ZeroMemory(e);
+   VGContextualScore scores[2]; ZeroMemory(scores);
+   scores[0].mask=1; scores[0].supported=true; scores[0].within_limits=true; scores[0].utility=0.1;
+   scores[1].mask=3; scores[1].supported=true; scores[1].within_limits=true; scores[1].utility=0.2;
+   VGContextualDecision d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="NO_MODEL" && d.reason=="REPLAY_PARITY_UNVERIFIED" && d.mask==0,"Unverified replay cannot recommend an action");
+   e.replay_verified=true; e.protocol_approved=true; e.costs_known=true; e.model="SYNTHETIC_TEST"; e.training_end_ms=99;
+   d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="CANDIDATE" && d.mask==3,"Positive conservative utility ranks supported feasible masks");
+   scores[1].within_limits=false; d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.mask==1,"Tail/exposure limits override a larger supplied utility");
+   scores[0].supported=false; d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="ABSTAIN" && d.mask==0,"Unsupported geometry cannot be recommended");
+   scores[0].supported=true; scores[0].utility=0; d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="ABSTAIN","Zero utility cannot beat local abstention");
+   scores[0].utility=0.2; scores[1].within_limits=true; d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="ABSTAIN" && d.reason=="TIED_UTILITY","Exact positive tie abstains deterministically");
+   e.training_end_ms=100; d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="NO_MODEL" && d.reason=="MODEL_EVIDENCE_UNAVAILABLE","Training at or after decision is unavailable");
+   e.training_end_ms=99; e.costs_known=false; d=VGContextualEvaluate(u,e,scores,100);
+   Check(d.status=="NO_MODEL" && d.reason=="COST_UNQUALIFIED","Unknown costs block a modeled recommendation");
+  }
+
 // --- Cumulative suite entry ---
 int VGRunFoundationTests()
   {
    ProfileResolutionScenarios();
    DashboardLayoutScenarios();
    ExtendedGeometryScenarios();
+   OpportunityContextScenarios();
    StructuralMemoryScenarios();
    StructuralQuoteObservationScenarios();
    StructuralClosureTimestampScenarios();
@@ -2249,6 +2424,9 @@ int VGRunFoundationTests()
    OperationalStateScenarios();
    AdaptiveAdditionGateScenarios();
    ExtendedPlanningScenarios();
+   ResearchCandidateScenarios();
+   GeometryReplayScenarios();
+   ContextualDecisionScenarios();
    PlannerOracleScenarios();
    ExtendedExitScenarios();
    ActivationTargetValuationScenarios();

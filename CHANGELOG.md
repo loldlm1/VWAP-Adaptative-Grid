@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.5.0 — provisional integration (not released)
+## 0.6.0 — research candidate (not released)
+
+- Story #70, T01–T06: audit development provenance and preserve the failed economic gate; add causal opportunity context, bounded hard-feasible geometry sample and isolated conditional native quote replay, plus a gated research decision contract. No active model, trade-policy change, new public input or durable-state migration intended.
+- Additive schema-5 records distinguish hypothetical outcomes and censoring; labels remain unqualified. Existing analyzer and cumulative Foundation runner extended; no new dependencies.
+- Version metadata aligned to 0.6.0 / 1.060. Native compile, runner, observed-action parity, overhead and independent Standards/Spec reviews pending. No economic qualification, reserved-window use or live authorization.
+
+## 0.5.0 — integrated research baseline (not released)
 
 - Current QA status (2026-12-06): the owner [accepted the native visual gate](https://github.com/loldlm1/VWAP-Adaptative-Grid/issues/46#issuecomment-7456636028) for Story #46/T20 #68. Actual earlier flat Tester captures showed both profiles and the grip. The exact-width/state/interaction matrix, normal dashboard preference restart and full visual-on/off parity were not executed in full and are not reported PASS. Historical pending visual statements below are superseded by this acceptance; operational terminal restart, real protective-action evidence, independent reviews, Story acceptance and separate merge authorization remain distinct gates.
 - AC22: recognize a distinct later valid executable quote at the committed closure millisecond only with transient proof for that exact newly committed origin and closure snapshot. Reject closure callbacks for the newly committed origin, cached/repeated or older/invalid quotes and ambiguous equal-time recovery after restart. Preserve durable state and CSV shape, exact broker timestamps, persist-before-release and the approved 100 ms Tester execution delay; the existing source field marks only proven same-millisecond releases.

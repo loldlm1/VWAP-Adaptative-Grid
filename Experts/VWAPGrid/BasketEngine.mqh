@@ -6,6 +6,7 @@
 #include "Planning.mqh"
 #include "MarketRegime.mqh"
 #include "ExtendedPlanning.mqh"
+#include "OpportunityResearch.mqh"
 #include "DurableMemory.mqh"
 #include "StructuralClosure.mqh"
 #include "CloseReconciliation.mqh"
@@ -2248,7 +2249,8 @@ public:
       return false;
      }
 
-   void Start(const MqlTick &tick,const VGEntrySignal &signal,const VGPivotLadder &ladder,const VGVWAPSnapshot &micro,const VGRegimeDecision &regime,const VGExtendedLadder &extended)
+   void Start(const MqlTick &tick,const VGEntrySignal &signal,const VGPivotLadder &ladder,const VGVWAPSnapshot &micro,const VGRegimeDecision &regime,const VGExtendedLadder &extended,
+              const VGVWAPSnapshot &macro,const datetime last_closed_m1)
      {
       if(vg_research.Enabled()) vg_research.Event("INITIAL_SIGNAL",0,1,
          "direction="+IntegerToString((int)signal.direction)+";pivot="+VGRNum(signal.pivot)+";quote="+VGRNum(signal.quote));
@@ -2299,20 +2301,24 @@ public:
         }
       if(adaptive17)
         {
-         double ceiling;
+         double ceiling=EMPTY_VALUE;
          equity=MathMin(observed_balance,observed_equity);
-         if(!ready || !extended.classified || !regime.known || regime.frozen || !context.costs_known ||
-            !VGAdaptiveBudget(observed_balance,observed_equity,m_config.grid_risk_percent,m_config.loss_cap,budget) ||
-            !StrategyCeiling(ceiling))
+         const bool planning_ready=ready && extended.classified && regime.known && !regime.frozen && context.costs_known &&
+            VGAdaptiveBudget(observed_balance,observed_equity,m_config.grid_risk_percent,m_config.loss_cap,budget) &&
+            StrategyCeiling(ceiling);
+         if(research) vg_research.Event("OPPORTUNITY_CONTEXT",0,1,
+            VGROpportunityContext(m_opportunity,m_config,tick,signal,macro,micro,last_closed_m1,regime,extended,
+                                  context,m_cost_quality,ready,planning_ready,budget,ceiling));
+         if(!planning_ready)
            { ResearchPlanningReject("ADAPTIVE17_READINESS_OR_COST_UNAVAILABLE"); Status("ENTRY BLOCKED: adaptive readiness/cost unavailable"); return; }
          CVGPlanningMarket market; market.symbol=m_symbol;
-         VGPlanResult frontier[]; VGExtendedSearchReport search;
+         VGPlanResult frontier[]; VGExtendedSearchReport search; VGResearchUniverse universe;
          if(research) vg_research.Event("ADAPTIVE17_SEARCH_START",0,0,
             "opportunity="+IntegerToString(m_opportunity)+";initial_index="+IntegerToString(signal.pivot_index)+
             ";eligible_mask="+IntegerToString(VGExtendedEligibleMask(extended,signal.direction))+
             ";budget="+VGRNum(budget)+";ceiling="+VGRNum(ceiling)+";cost_quality="+EnumToString(m_cost_quality)+
             ";scope="+(context.cost_bootstrap ? "BOOTSTRAP_SINGLETON" : "FULL"));
-         const bool feasible=VGSelectExtendedPlan(market,context,extended,signal,m_config,MathMin(budget,ceiling),geometry_selected,frontier,search);
+         const bool feasible=VGSelectExtendedPlan(market,context,extended,signal,m_config,MathMin(budget,ceiling),geometry_selected,frontier,search,research,universe);
          if(research)
            {
             vg_research.Event("ADAPTIVE17_SEARCH",0,0,StringFormat("opportunity=%I64d;expected=%d;evaluated=%d;pruned=%d;unvisited=%d;feasible=%d;frontier=%d;complete=%d;reason=%s;scope=%s",
@@ -2329,6 +2335,21 @@ public:
                "opportunity="+IntegerToString(m_opportunity)+";mask="+IntegerToString(VGPlanMask(frontier[i].plan))+
                ";loss="+VGRNum(frontier[i].loss)+";peak_lots="+VGRNum(frontier[i].peak_lots)+";rbr="+VGRNum(frontier[i].rbr)+
                ";nrd="+VGRNum(frontier[i].nrd)+";nsc="+VGRNum(frontier[i].nsc)+";ase="+VGRNum(frontier[i].ase));
+            vg_research.Event("ECONOMIC_UNIVERSE",0,0,
+               StringFormat("opportunity=%I64d;complete=%d;feasible=%d;frontier=%d;sampled=%d;abstention=1;local_net=0;rule=FIRST_CARDINALITY_MIN_EXCLUDED_INCUMBENT",
+                  m_opportunity,(int)universe.complete,search.feasible,search.frontier_count,universe.count));
+            for(int i=0;i<universe.count;i++)
+              {
+               const VGPlanResult candidate=universe.items[i];
+               vg_research.Event("ECONOMIC_CANDIDATE",0,0,
+                  StringFormat("opportunity=%I64d;mask=%d;frontier=%d;incumbent=%d;entries=%d;depth=%d;invalidation=%s;initial_volume=%s;loss=%s;margin=%s;peak_lots=%s;rbr=%s;nrd=%s;nsc=%s;ase=%s",
+                     m_opportunity,VGPlanMask(candidate.plan),(int)universe.on_frontier[i],(int)(i==0),
+                     VGPlannedCount(candidate.plan),candidate.plan.depth,VGRNum(VGInvalidation(candidate.plan)),VGRNum(candidate.next_volume),
+                     VGRNum(candidate.loss),VGRNum(candidate.margin),VGRNum(candidate.peak_lots),VGRNum(candidate.rbr),
+                     VGRNum(candidate.nrd),VGRNum(candidate.nsc),VGRNum(candidate.ase)));
+              }
+            vg_research.ContextualDecision(m_opportunity,universe,tick.time_msc);
+            vg_research.GeometryStart(m_opportunity,context,universe,budget,ceiling,m_config,m_cost_quality);
            }
          if(!feasible) { ResearchPlanningReject(search.reason); Status("ENTRY BLOCKED: "+search.reason); return; }
          plan=geometry_selected.plan; volume=geometry_selected.next_volume; loss=geometry_selected.loss; margin=geometry_selected.margin;
@@ -2555,6 +2576,12 @@ public:
       m_research_previous=true; m_research_quote=quote; m_research_id=m_record.identity;
      }
 
+   void ResearchGeometryTick(const MqlTick &tick,const VGVWAPSnapshot &macro,const bool market_ready,
+                             const bool buy_allowed,const bool sell_allowed)
+     {
+      if(vg_research.Enabled()) vg_research.GeometryTick(tick,macro,market_ready,buy_allowed,sell_allowed,
+                                                        m_cost_quality,m_entry_cost,m_cost);
+     }
    long ResearchId() { return m_record.identity; }
    bool ResearchFrozenChanged(const long id,const int filled,const int missed)
      { return m_record.phase!=VG_FLAT && m_record.planning_policy==ADAPTIVE_17 && m_record.plan.depth>0 &&

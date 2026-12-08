@@ -87,16 +87,59 @@ bool VGExtendedComparable(const VGPlanResult &r)
           r.rbr>=0.0 && r.nrd>=0.0 && (VGPlannedCount(r.plan)==1 ? r.ase==EMPTY_VALUE : r.ase>=0.0);
   }
 
+// Observational sample only: first feasible mask per cardinality, smallest
+// mask excluded from the final frontier, and incumbent. Fixed memory; no
+// candidate is revalued and the sample is never consulted by selection.
+#define VG_RESEARCH_CANDIDATES 10
+struct VGResearchUniverse
+  {
+   bool complete;
+   int count;
+   VGPlanResult items[VG_RESEARCH_CANDIDATES];
+   bool on_frontier[VG_RESEARCH_CANDIDATES];
+  };
+struct VGResearchSample
+  {
+   bool enabled,has_outside;
+   bool present[8];
+   VGPlanResult by_count[8],outside;
+  };
+void VGResearchCollect(VGResearchSample &sample,const VGPlanResult &candidate)
+  {
+   if(!sample.enabled) return;
+   const int slot=VGPlannedCount(candidate.plan)-1;
+   if(slot>=0 && slot<8 && !sample.present[slot])
+     { sample.present[slot]=true; sample.by_count[slot]=candidate; }
+  }
+void VGResearchExcluded(VGResearchSample &sample,const VGPlanResult &candidate)
+  {
+   if(sample.enabled && (!sample.has_outside || VGPlanMask(candidate.plan)<VGPlanMask(sample.outside.plan)))
+     { sample.has_outside=true; sample.outside=candidate; }
+  }
+void VGResearchAppend(VGResearchUniverse &out,const VGPlanResult &candidate,const VGPlanResult &frontier[])
+  {
+   const int mask=VGPlanMask(candidate.plan);
+   for(int i=0;i<out.count;i++) if(VGPlanMask(out.items[i].plan)==mask) return;
+   if(out.count>=VG_RESEARCH_CANDIDATES) return;
+   const int slot=out.count++;
+   out.items[slot]=candidate;
+   out.on_frontier[slot]=false;
+   for(int i=0;i<ArraySize(frontier);i++) if(VGPlanMask(frontier[i].plan)==mask)
+     { out.on_frontier[slot]=true; break; }
+  }
+
 // An incremental exact frontier avoids retaining dominated candidates.
 // A singleton is handled separately because ASE is undefined for it.
-bool VGInsertExtendedFrontier(const VGPlanResult &candidate,VGPlanResult &frontier[])
+bool VGInsertExtendedFrontier(const VGPlanResult &candidate,VGPlanResult &frontier[],VGResearchSample &sample)
   {
    const int n=ArraySize(frontier);
-   for(int i=0;i<n;i++) if(VGExtendedDominates(frontier[i],candidate,true)) return true;
+   for(int i=0;i<n;i++) if(VGExtendedDominates(frontier[i],candidate,true))
+     { VGResearchExcluded(sample,candidate); return true; }
    int kept=0;
    for(int i=0;i<n;i++)
       if(!VGExtendedDominates(candidate,frontier[i],true))
         { if(kept!=i) frontier[kept]=frontier[i]; kept++; }
+      else VGResearchExcluded(sample,frontier[i]);
    if(ArrayResize(frontier,kept+1,64)!=kept+1) return false;
    frontier[kept]=candidate;
    return true;
@@ -107,8 +150,11 @@ bool VGInsertExtendedFrontier(const VGPlanResult &candidate,VGPlanResult &fronti
 bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &context,
                           const VGExtendedLadder &ladder,const VGEntrySignal &signal,
                           const VGConfig &config,const double budget,VGPlanResult &selected,
-                          VGPlanResult &frontier[],VGExtendedSearchReport &report)
+                          VGPlanResult &frontier[],VGExtendedSearchReport &report,
+                          const bool observe,VGResearchUniverse &universe)
   {
+   ZeroMemory(universe);
+   VGResearchSample sample; ZeroMemory(sample); sample.enabled=observe;
    ZeroMemory(report); ZeroMemory(selected); ArrayResize(frontier,0);
    report.reason="INVALID_CONTEXT";
    if(!context.adaptive17 || !context.costs_known || !context.ledger_known ||
@@ -157,9 +203,11 @@ bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &con
          ArrayResize(frontier,0); return false;
         }
       report.feasible++;
+      VGResearchCollect(sample,candidate);
       if(mask==1) { singleton=candidate; single=true; continue; }
-      if(single && VGExtendedDominates(singleton,candidate,false)) continue;
-      if(!VGInsertExtendedFrontier(candidate,frontier))
+      if(single && VGExtendedDominates(singleton,candidate,false))
+        { VGResearchExcluded(sample,candidate); continue; }
+      if(!VGInsertExtendedFrontier(candidate,frontier,sample))
         {
          report.reason="FRONTIER_ALLOCATION_FAILED";
          report.unvisited=report.expected-report.evaluated-report.pruned;
@@ -168,7 +216,7 @@ bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &con
      }
    bool single_survives=single;
    if(single) for(int i=0;i<ArraySize(frontier);i++)
-      if(VGExtendedDominates(frontier[i],singleton,false)) { single_survives=false; break; }
+      if(VGExtendedDominates(frontier[i],singleton,false)) { single_survives=false; VGResearchExcluded(sample,singleton); break; }
    if(single_survives)
      {
       const int n=ArraySize(frontier);
@@ -179,10 +227,27 @@ bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &con
    report.unvisited=report.expected-report.evaluated-report.pruned;
    report.complete=report.unvisited==0;
    report.frontier_count=ArraySize(frontier);
+   universe.complete=observe && report.complete;
    if(!report.complete || report.frontier_count==0) { report.reason="NO_FEASIBLE_COMPLETE_PLAN"; return false; }
    selected=frontier[0];
    for(int i=1;i<report.frontier_count;i++) if(VGExtendedBetter(frontier[i],selected)) selected=frontier[i];
+   if(universe.complete)
+     {
+      VGResearchAppend(universe,selected,frontier);
+      if(sample.present[0]) VGResearchAppend(universe,sample.by_count[0],frontier);
+      if(sample.has_outside) VGResearchAppend(universe,sample.outside,frontier);
+      for(int i=1;i<8;i++) if(sample.present[i]) VGResearchAppend(universe,sample.by_count[i],frontier);
+     }
    report.reason="COMPLETE_FRONTIER";
    return true;
+  }
+// Existing callers keep the same public seam and exact incumbent ranking.
+bool VGSelectExtendedPlan(CVGPlanningMarket &market,const VGPlanningContext &context,
+                          const VGExtendedLadder &ladder,const VGEntrySignal &signal,
+                          const VGConfig &config,const double budget,VGPlanResult &selected,
+                          VGPlanResult &frontier[],VGExtendedSearchReport &report)
+  {
+   VGResearchUniverse unused;
+   return VGSelectExtendedPlan(market,context,ladder,signal,config,budget,selected,frontier,report,false,unused);
   }
 #endif

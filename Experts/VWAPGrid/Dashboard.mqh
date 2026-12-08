@@ -944,7 +944,7 @@ private:
       count=(int)MathMin(count-first,capacity);
       Box("panel",m_x,m_y,m_panel_width,PanelHeight(),VG_UI_SURFACE,VG_UI_BORDER);
       Box("header",m_x+1,m_y+1,m_panel_width-2,23,VG_UI_HEADER,VG_UI_BORDER);
-      Label("title",m_x+10,m_y+5,(m_panel_width<345 ? "VG v0.5.0" : "VWAP GRID  |  v0.5.0"),VG_UI_SECTION,10);
+      Label("title",m_x+10,m_y+5,(m_panel_width<345 ? "VG v0.6.0" : "VWAP GRID  |  v0.6.0"),VG_UI_SECTION,10);
       PanelButton("toggle",m_panel_width-26,22,m_minimized ? "+" : "-");
       if(m_minimized)
         {

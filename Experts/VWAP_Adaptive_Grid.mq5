@@ -1,5 +1,5 @@
-#property version "1.050"
-#property description "VWAP Adaptive Grid v0.5.0 - provisional integration"
+#property version "1.060"
+#property description "VWAP Adaptive Grid v0.6.0 - research candidate"
 #include "VWAPGrid\MarketData.mqh"
 #include "VWAPGrid\Signals.mqh"
 #include "VWAPGrid\BasketEngine.mqh"
@@ -90,7 +90,7 @@ int OnInit()
    g_basket.ResearchCostContext();
    g_dashboard.Init(Show_Visuals && !MQLInfoInteger(MQL_OPTIMIZATION) &&
                     (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)),Magic_Number);
-   Print("VWAP Adaptive Grid v0.5.0 provisional integration; native QA pending.");
+   Print("VWAP Adaptive Grid v0.6.0 research candidate; native QA pending.");
    return INIT_SUCCEEDED;
   }
 
@@ -255,7 +255,7 @@ void OnTick()
    if(!SymbolInfoTick(_Symbol,tick) || !VGValidQuote(tick.bid,tick.ask))
      { g_signals.Reset(); g_extended_signals.Reset(); g_basket.ResetAddQuote(); g_research_baseline=false;
        if(!g_research_quote_invalid && vg_research.Enabled()) vg_research.Event("QUOTE_INVALID",g_basket.ResearchId(),0,"reason=UNAVAILABLE_OR_INVALID;quote=NA");
-       g_research_quote_invalid=true; return; }
+       g_research_quote_invalid=true; vg_research.GeometryInvalidate("INVALID_QUOTE"); return; }
    vg_research.Tick(tick);
    if(g_research_quote_invalid && vg_research.Enabled()) vg_research.Event("QUOTE_RESTORED",g_basket.ResearchId(),0,"reason=VALID_EXECUTABLE_QUOTE");
    g_research_quote_invalid=false;
@@ -267,6 +267,7 @@ void OnTick()
    if(!g_market.Refresh(_Symbol,g_config,tick.time,macro,micro,ladder))
      {
       g_signals.Reset(); g_extended_signals.Reset(); ZeroMemory(g_extended_ladder);
+      g_basket.ResearchGeometryTick(tick,macro,false,false,false);
       g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),false);
       if(Planning_Policy!=ADAPTIVE_17 && !can_start && macro.valid)
          g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),false);
@@ -296,12 +297,15 @@ void OnTick()
    else g_signals.Evaluate(tick.bid,tick.ask,macro,micro,ladder,g_config.entry_mode,Standard_Deviation,
                            can_start && g_regime.Allowed(macro_direction),signal);
    const bool market_ready=Planning_Policy!=ADAPTIVE_17 || g_extended_ladder.classified;
+   g_basket.ResearchGeometryTick(tick,macro,market_ready,
+                                 g_regime.Allowed(VG_BUY) && g_regime.State(VG_BUY)=="NORMAL",
+                                 g_regime.Allowed(VG_SELL) && g_regime.State(VG_SELL)=="NORMAL");
    g_basket.ResearchCrossings(tick,macro,g_regime.Allowed(g_basket.Direction()),g_regime.State(g_basket.Direction()),market_ready);
    if(can_start && signal.direction!=VG_NEUTRAL)
      {
       VGRegimeDecision context; ZeroMemory(context);
       if(vg_research.Enabled() || Planning_Policy==ADAPTIVE_17) g_regime.Snapshot(signal.direction,context);
-      g_basket.Start(tick,signal,ladder,micro,context,g_extended_ladder);
+      g_basket.Start(tick,signal,ladder,micro,context,g_extended_ladder,macro,g_market.LastClosedM1());
      }
    else if(!can_start) g_basket.ConsiderAddition(tick,macro,g_regime.Allowed(g_basket.Direction()) &&
                                                 market_ready,g_regime.State(g_basket.Direction()),market_ready);

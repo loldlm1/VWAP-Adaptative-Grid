@@ -114,6 +114,7 @@ public:
      }
 
    void ExtendedSnapshot(VGExtendedLadder &out) { out=m_extended; }
+   datetime LastClosedM1(void) { return m_loaded ? m_pair.last_closed : 0; }
 
    bool Refresh(const string symbol,const VGConfig &c,const datetime now,
                 VGVWAPSnapshot &macro,VGVWAPSnapshot &micro,VGPivotLadder &ladder)

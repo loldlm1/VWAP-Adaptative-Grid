@@ -95,6 +95,56 @@ def corridor(fields):
     return origin, direction, entry, invalidation, rearm, closed_ms, cause
 
 
+def validate_opportunity_context(fields, previous, time_msc):
+    opportunity, direction, quote, pivot, decision_time = previous
+    index, eligible, blocked = (int(fields[k]) for k in ('initial_index','eligible_mask','blocked_mask'))
+    bid, ask, prior = (number(fields[k]) for k in ('bid','ask','previous_quote'))
+    if (int(fields['opportunity']) != opportunity or int(fields['direction']) != direction or
+        number(fields['quote']) != quote or number(fields['pivot']) != pivot or time_msc != decision_time or
+        not 0 < bid <= ask or not 0 <= index < 17 or not 0 < eligible < 1<<17 or
+        not 0 <= blocked < 1<<17 or not (eligible & ~blocked & (1<<index)) or
+        not (quote == ask and prior > pivot >= quote if direction == 1 else
+             direction == -1 and quote == bid and prior < pivot <= quote)):
+        raise ValueError('Invalid opportunity identity or crossing')
+    macro, micro, closed = (int(fields[k]) for k in ('macro_anchor','micro_anchor','m1_closed'))
+    if not 0 < macro <= closed or not 0 < micro <= closed or (closed+60)*1000 > time_msc:
+        raise ValueError('Noncausal M1 observation')
+    period, source = int(fields['pivot_period']), int(fields['pivot_source'])
+    if not 0 < source < period == micro or fields['profile'] not in ('INTRADAY','SCALPER'):
+        raise ValueError('Invalid causal pivot source or profile')
+    if min(int(fields['macro_observations']),int(fields['micro_observations'])) <= 0:
+        raise ValueError('Missing VWAP observations')
+    macro_value, micro_value, sigma = (number(fields[k]) for k in ('macro','micro','sigma'))
+    if sigma < 0 or not (macro_value < (bid+ask)/2 if direction == 1 else macro_value > (bid+ask)/2):
+        raise ValueError('Invalid opportunity market context')
+    for key in ('macro_sigma_distance','pivot_sigma_distance','bandwidth','spread','free_margin','account_volume'):
+        if fields[key] != 'NA':
+            number(fields[key])
+    known, ready, usable, bootstrap, planning_ready, frozen, ledger = (int(fields[k]) for k in
+        ('regime_known','ready','cost_usable','cost_bootstrap','planning_ready','frozen','ledger_known'))
+    if any(v not in (0,1) for v in (known,ready,usable,bootstrap,planning_ready,frozen,ledger)):
+        raise ValueError('Invalid opportunity flags')
+    bar, seconds = int(fields['regime_bar']), int(fields['regime_seconds'])
+    if known:
+        if bar <= 0 or seconds <= 0 or (bar+seconds)*1000 > time_msc:
+            raise ValueError('Noncausal regime observation')
+        if not 0 <= number(fields['ker']) <= Decimal('1.00000001'):
+            raise ValueError('Invalid adverse KER')
+        number(fields['expansion']); number(fields['p80'])
+    elif bar != 0 or any(fields[k] != 'NA' for k in ('ker','expansion','p80')):
+        raise ValueError('Unknown regime cannot supply observations')
+    quality = fields['cost_quality']
+    if usable:
+        if quality not in ('VG_COST_KNOWN','VG_COST_PROVISIONAL') or bootstrap != int(quality == 'VG_COST_PROVISIONAL'):
+            raise ValueError('Invalid opportunity cost quality')
+        if min(number(fields['entry_cost']),number(fields['exit_cost'])) < 0:
+            raise ValueError('Invalid opportunity costs')
+    elif any(fields[k] != 'NA' for k in ('entry_cost','exit_cost')):
+        raise ValueError('Unknown costs cannot supply rates')
+    if planning_ready and (not (known and ready and usable) or frozen or min(number(fields['budget']),number(fields['ceiling'])) <= 0):
+        raise ValueError('Invalid ready opportunity')
+
+
 
 def analyze(stream):
     reader = csv.DictReader(stream, strict=True)
@@ -120,12 +170,23 @@ def analyze(stream):
     schema, end, rows = None, False, 0
     search, snapshot = None, None
     incomplete_searches = 0
+    context_contract, pending_context, last_context_id, contexts = False, None, 0, 0
+    economic_contract, economic_candidates = False, 0
+    decision_contract, contextual_decisions = False, 0
+    replay_contract, active_replays = False, {}
+    replay_counts = dict(started=0, exited=0, censored=0, qualified=0)
     def issue(message):
         if len(errors) < 100:
             errors.append(message)
     def finish_search():
         if search and len(search['masks']) != search['frontier']:
             issue('Incomplete search frontier: ' + search['opportunity'])
+        if search and economic_contract and (search['sampled'] is None or len(search['sample']) != search['sampled']):
+            issue('Incomplete economic sample: ' + search['opportunity'])
+        if search and decision_contract and not search['decision']:
+            issue('Missing contextual decision: ' + search['opportunity'])
+        if search and replay_contract and search['sample'] != search['replay']:
+            issue('Missing geometry replay start: ' + search['opportunity'])
     def finish_snapshot():
         if snapshot:
             if snapshot['slots'] != set(range(17)) or set(snapshot['prices']) != set(range(snapshot['unique'])):
@@ -161,11 +222,32 @@ def analyze(stream):
                     if len(active_corridors) != restore_count:
                         issue('Incomplete structural memory restore')
                     restore_count = None
+                if pending_context is not None and event != 'OPPORTUNITY_CONTEXT':
+                    issue('Missing opportunity context: ' + str(pending_context[0]))
+                    pending_context = None
                 counts[event] += 1
                 if event == 'RUN':
                     schema = fields.get('schema')
                     if rows != 1 or schema not in ('4', '5'):
                         issue('Invalid RUN provenance')
+                elif event == 'RUN_CONFIG':
+                    context_contract = fields.get('opportunity_context') == '1'
+                    economic_contract = fields.get('economic_universe') == '1'
+                    replay_contract = fields.get('geometry_replay') == '1'
+                    decision_contract = fields.get('contextual_decision') == '1'
+                elif event == 'PLANNING_OPPORTUNITY' and context_contract and fields.get('policy') == 'ADAPTIVE_17':
+                    opportunity = int(fields['opportunity'])
+                    if opportunity <= last_context_id or basket != 0:
+                        raise ValueError('Duplicate or unordered opportunity')
+                    pending_context = (opportunity, int(fields['direction']), number(fields['quote']),
+                                       number(fields['pivot']), int(row['time_msc']))
+                    last_context_id = opportunity
+                elif event == 'OPPORTUNITY_CONTEXT':
+                    if not context_contract or pending_context is None or basket != 0 or schema != '5':
+                        raise ValueError('Orphan opportunity context')
+                    validate_opportunity_context(fields, pending_context, int(row['time_msc']))
+                    pending_context = None
+                    contexts += 1
                 elif event == 'RUN_END':
                     end = True
                     if fields.get('complete') != '1' or (schema == '5' and int(fields.get('rows', '-1')) != rows):
@@ -270,7 +352,8 @@ def analyze(stream):
                     scope = fields.get('scope')
                     if scope not in (None, 'FULL', 'BOOTSTRAP_SINGLETON') or (scope == 'BOOTSTRAP_SINGLETON' and (expected > 1 or (complete == '1' and expected != 1))):
                         issue('Invalid search scope at row ' + str(rows))
-                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set(), 'scope':scope}
+                    search = {'opportunity':fields['opportunity'], 'complete':complete == '1', 'frontier':frontier, 'masks':set(), 'scope':scope, 'feasible':feasible,
+                              'sampled':None, 'sample':set(), 'incumbent':None, 'replay':set(), 'decision':False}
                     incomplete_searches += int(complete != '1')
                 elif event == 'ADAPTIVE17_FRONTIER':
                     mask = int(fields['mask'])
@@ -284,11 +367,105 @@ def analyze(stream):
                         if fields['ase'] != 'NA' and number(fields['ase']) < 0:
                             raise ValueError('Negative spacing metric')
                         search['masks'].add(mask)
+                elif event == 'ECONOMIC_UNIVERSE':
+                    sampled = int(fields['sampled'])
+                    if (not economic_contract or not search or search['sampled'] is not None or basket != 0 or
+                        fields['opportunity'] != search['opportunity'] or int(fields['complete']) != int(search['complete']) or
+                        int(fields['feasible']) != search['feasible'] or int(fields['frontier']) != search['frontier'] or
+                        len(search['masks']) != search['frontier'] or not 0 <= sampled <= min(10,search['feasible']) or
+                        (not search['complete'] and sampled) or (search['complete'] and search['feasible'] and not sampled) or
+                        fields['abstention'] != '1' or number(fields['local_net']) != 0 or
+                        fields['rule'] != 'FIRST_CARDINALITY_MIN_EXCLUDED_INCUMBENT'):
+                        raise ValueError('Invalid economic sample summary')
+                    search['sampled'] = sampled
+                elif event == 'ECONOMIC_CANDIDATE':
+                    mask = int(fields['mask'])
+                    if (not economic_contract or not search or search['sampled'] is None or basket != 0 or
+                        fields['opportunity'] != search['opportunity'] or mask in search['sample'] or
+                        len(search['sample']) >= search['sampled'] or not 0 < mask < 1<<17 or
+                        selected_geometry(fields) is None or int(fields['entries']) > 8 or
+                        int(fields['frontier']) != int(mask in search['masks']) or
+                        int(fields['incumbent']) != int(not search['sample']) or
+                        (not search['sample'] and mask not in search['masks']) or
+                        (search['scope'] == 'BOOTSTRAP_SINGLETON' and mask != 1)):
+                        raise ValueError('Invalid economic candidate identity')
+                    if min(number(fields[k]) for k in ('loss','margin','rbr','nrd','nsc')) < 0 or min(number(fields[k]) for k in ('initial_volume','peak_lots','invalidation')) <= 0:
+                        raise ValueError('Invalid economic candidate valuation')
+                    if int(fields['entries']) == 1:
+                        if fields['ase'] != 'NA':
+                            raise ValueError('Singleton spacing must be unknown')
+                    elif number(fields['ase']) < 0:
+                        raise ValueError('Negative economic candidate spacing')
+                    if not search['sample']:
+                        search['incumbent'] = mask
+                    search['sample'].add(mask)
+                    economic_candidates += 1
+                elif event == 'CONTEXTUAL_DECISION':
+                    if (not decision_contract or not search or search['decision'] or basket != 0 or
+                        fields['opportunity'] != search['opportunity'] or fields['status'] != 'NO_MODEL' or
+                        fields['reason'] != ('REPLAY_PARITY_UNVERIFIED' if search['complete'] else 'INCOMPLETE_SEARCH') or
+                        any(fields[k] != 'NA' for k in ('mask','model','utility')) or
+                        (economic_contract and (search['sampled'] is None or len(search['sample']) != search['sampled']))):
+                        raise ValueError('Unqualified contextual decision')
+                    search['decision'] = True
+                    contextual_decisions += 1
+                elif event.startswith('GEOMETRY_REPLAY_'):
+                    key = (fields['opportunity'], int(fields['mask']))
+                    mask = key[1]
+                    if not replay_contract or basket != 0:
+                        raise ValueError('Replay outside Tester research contract')
+                    if event == 'GEOMETRY_REPLAY_START':
+                        start, horizon = int(fields['start_ms']), int(fields['horizon_ms'])
+                        if (not search or key[0] != search['opportunity'] or mask not in search['sample'] or
+                            mask in search['replay'] or len(search['sample']) != search['sampled'] or len(active_replays) > 32 or
+                            fields['label_eligible'] != '0' or fields['assumption'] != 'OBSERVED_QUOTE' or
+                            int(fields['incumbent']) != int(mask == search['incumbent']) or start <= 0 or horizon <= 0 or
+                            not 0 < number(fields['limit']) <= number(fields['budget'])):
+                            raise ValueError('Invalid geometry replay start')
+                        search['replay'].add(mask)
+                        active_replays[key] = dict(start=start, horizon=horizon, budget=number(fields['budget']),
+                                                   filled=0, last=start, quality=fields['quality'])
+                        replay_counts['started'] += 1
+                    else:
+                        r = active_replays[key]
+                        if event == 'GEOMETRY_REPLAY_FILL':
+                            level, time, filled = int(row['level']), int(fields['fill_ms']), int(fields['filled_mask'])
+                            if not 1 <= level <= 17:
+                                raise ValueError('Invalid replay fill level')
+                            bit = 1 << (level-1)
+                            if (fields['assumption'] != 'OBSERVED_QUOTE' or r['quality'] != 'VG_COST_KNOWN' or
+                                not r['last'] <= time <= r['start']+r['horizon'] or not mask & bit or
+                                bit <= r['filled'] or filled != r['filled'] | bit or
+                                (not r['filled'] and (level != 1 or time != r['start'])) or
+                                min(number(fields['price']),number(fields['volume'])) <= 0):
+                                raise ValueError('Invalid replay fill')
+                            r['last'], r['filled'] = time, filled
+                        elif event in ('GEOMETRY_REPLAY_RESULT','GEOMETRY_REPLAY_CENSORED'):
+                            last, recovery = int(fields['last_ms']), int(fields['recovery_ms'])
+                            if (fields['label_eligible'] != '0' or int(fields['start_ms']) != r['start'] or
+                                int(fields['horizon_ms']) != r['horizon'] or not r['last'] <= last <= r['start']+r['horizon'] or
+                                (recovery and not r['start'] <= recovery <= last) or int(fields['filled_mask']) != r['filled']):
+                                raise ValueError('Invalid geometry replay termination')
+                            if event == 'GEOMETRY_REPLAY_RESULT':
+                                if (not r['filled'] or r['quality'] != 'VG_COST_KNOWN' or number(fields['quote']) <= 0 or
+                                    fields['reason'] not in ('INVALIDATION','MONETARY','PROTECTION','FALLBACK') or
+                                    number(fields['net_est']) != number(fields['mark_est']) or
+                                    abs(number(fields['net_est'])/r['budget']-number(fields['budget_r'])) > Decimal('0.0000001')):
+                                    raise ValueError('Invalid unqualified replay outcome')
+                                replay_counts['exited'] += 1
+                            else:
+                                if any(fields[k] != 'NA' for k in ('net_est','budget_r','quote')):
+                                    raise ValueError('Censored replay cannot supply a reward')
+                                replay_counts['censored'] += 1
+                            del active_replays[key]
+                        elif event not in ('GEOMETRY_REPLAY_LEVELS','GEOMETRY_REPLAY_PROTECTION'):
+                            raise ValueError('Unknown geometry replay event')
                 elif event == 'GEOMETRY_SELECTED':
                     selected[basket] = {k:fields[k] for k in ('mask','entries','depth') if k in fields}
                     if fields.get('effective') == 'ADAPTIVE_17':
                         if (not search or not search['complete'] or search['opportunity'] != fields['opportunity'] or
-                            int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier']):
+                            int(fields['mask']) not in search['masks'] or len(search['masks']) != search['frontier'] or
+                            (economic_contract and (search['incumbent'] != int(fields['mask']) or len(search['sample']) != search['sampled']))):
                             issue('Selected mask outside complete frontier at row ' + str(rows))
                 elif event == 'LADDER_SNAPSHOT':
                     unique = int(fields['unique'])
@@ -341,6 +518,10 @@ def analyze(stream):
         issue(f'CSV parse failure: {exc}')
     finish_search()
     finish_snapshot()
+    if active_replays:
+        issue('Unterminated geometry replays')
+    if pending_context is not None:
+        issue('Missing opportunity context: ' + str(pending_context[0]))
     if restore_count is not None and len(active_corridors) != restore_count:
         issue('Incomplete structural memory restore')
     memory['active'] = len(active_corridors)
@@ -358,8 +539,8 @@ def analyze(stream):
             'closure_attribution':{'details':dict(attribution_details), 'unresolved_events':attribution_unknown,
                                    'unresolved_baskets':sum(c == 'VG_STRUCTURAL_UNKNOWN' for c in attribution_latest.values())},
             'realized_net':str(sum(closed.values(), Decimal(0))) if not errors else None,
-            'events':dict(counts), 'incomplete_searches':incomplete_searches,
-            'equity_drawdown':None, 'economic_qualified':False}
+            'events':dict(counts), 'incomplete_searches':incomplete_searches, 'opportunity_contexts':contexts,
+            'economic_candidates':economic_candidates, 'geometry_replay':replay_counts, 'contextual_decisions':contextual_decisions, 'equity_drawdown':None, 'economic_qualified':False}
 
 
 def main():
